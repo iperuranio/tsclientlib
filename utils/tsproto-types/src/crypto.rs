@@ -6,8 +6,7 @@ use base64::prelude::*;
 use curve25519_dalek_ng::constants;
 use curve25519_dalek_ng::edwards::{CompressedEdwardsY, EdwardsPoint};
 use curve25519_dalek_ng::scalar::Scalar;
-use elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
-use generic_array::GenericArray;
+use elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use generic_array::typenum::Unsigned;
 use num_bigint::{BigInt, Sign};
 use p256::ecdsa::signature::{Signer, Verifier};
@@ -193,16 +192,16 @@ impl EccKeyPubP256 {
 						bytes.resize(field_size, 0);
 						// Convert to big-endian
 						bytes.reverse();
-						Ok(*GenericArray::from_slice(&bytes))
+						bytes.as_slice().try_into().map_err(|_| Error::ParsePublicKeyFailed)
 					};
 					let x_coord = to_coord(x)?;
 					let y_coord = to_coord(y)?;
-					let enc_point = p256::EncodedPoint::from_affine_coordinates(
+					let enc_point = p256::Sec1Point::from_affine_coordinates(
 						&x_coord,
 						&y_coord,
 						false,
 					);
-					let enc_point = p256::PublicKey::from_encoded_point(&enc_point);
+					let enc_point = p256::PublicKey::from_sec1_point(&enc_point);
 					if enc_point.is_some().into() {
 						Ok(Self(enc_point.unwrap()))
 					} else {
@@ -223,7 +222,7 @@ impl EccKeyPubP256 {
 	pub fn to_ts(&self) -> String { BASE64_STANDARD.encode(self.to_tomcrypt()) }
 
 	pub fn to_tomcrypt(&self) -> Vec<u8> {
-		let enc_point = self.0.as_affine().to_encoded_point(false);
+		let enc_point = self.0.as_affine().to_sec1_point(false);
 		// We can unwrap here, creating the public key ensures that it is not the identity point,
 		// which is the only time this returns `None`.
 		let pubkey_x = BigInt::from_bytes_be(Sign::Plus, enc_point.x().unwrap());
@@ -242,7 +241,7 @@ impl EccKeyPubP256 {
 	/// Get the SEC1 encoding of the public key point on the curve.
 	pub fn to_short(&self) -> Vec<u8> {
 		// TODO Maybe compress?
-		self.0.as_affine().to_encoded_point(false).as_bytes().to_vec()
+		self.0.as_affine().to_sec1_point(false).as_bytes().to_vec()
 	}
 
 	/// Compute the uid of this key without encoding it in base64.
@@ -279,7 +278,20 @@ impl EccKeyPubP256 {
 
 impl EccKeyPrivP256 {
 	/// Create a new key key pair.
-	pub fn create() -> Self { Self(p256::SecretKey::random(&mut rand::thread_rng())) }
+	/// A new random key: 32 random bytes until they make a valid scalar (all but a 2^-32 chance
+	/// at the first try). p256 0.14 takes rand_core 0.10's generators, the rest of this crate rand 0.8's.
+	pub fn create() -> Self {
+		use rand::RngCore;
+		let mut rng = rand::thread_rng();
+		let mut bytes = [0u8; 32];
+		loop {
+			rng.fill_bytes(&mut bytes);
+			if let Ok(key) = p256::SecretKey::from_slice(&bytes) {
+				bytes.fill(0);
+				return Self(key);
+			}
+		}
+	}
 
 	/// Try to import the key from any of the known formats.
 	pub fn import(data: &[u8]) -> Result<Self> {
@@ -318,15 +330,10 @@ impl EccKeyPrivP256 {
 	///
 	/// This is just the `BigNum` of the private key.
 	pub fn from_short(data: &[u8]) -> Result<Self> {
-		// TODO !! p256::SecretKey::from_bytes panics when the data is not 32 long !!
-		// maybe create a pull request for that because das not good?!
 		if data.len() != 32 {
 			Err(Error::NoShortKey)
 		} else {
-			Ok(Self(
-				p256::SecretKey::from_bytes(p256::FieldBytes::from_slice(data))
-					.map_err(|_| Error::NoShortKey)?,
-			))
+			Ok(Self(p256::SecretKey::from_slice(data).map_err(|_| Error::NoShortKey)?))
 		}
 	}
 
@@ -438,7 +445,7 @@ impl EccKeyPrivP256 {
 	}
 
 	pub fn to_tomcrypt(&self) -> Vec<u8> {
-		let enc_point = self.0.public_key().as_affine().to_encoded_point(false);
+		let enc_point = self.0.public_key().as_affine().to_sec1_point(false);
 		// We can unwrap here, creating the public key ensures that it is not the identity point,
 		// which is the only time this returns `None`.
 		let pubkey_x = BigInt::from_bytes_be(Sign::Plus, enc_point.x().unwrap());
