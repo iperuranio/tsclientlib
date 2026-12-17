@@ -100,6 +100,34 @@ pub struct EccKeyPubEd25519(pub CompressedEdwardsY);
 #[derive(Clone)]
 pub struct EccKeyPrivEd25519(pub Scalar);
 
+/// The size of one P-256 field element: a scalar or a coordinate.
+const FIELD_SIZE: usize = 32;
+const _: () = assert!(FIELD_SIZE == elliptic_curve::FieldBytesSize::<p256::NistP256>::USIZE);
+
+enum FieldBytesError {
+	Negative,
+	TooLong(usize),
+}
+
+/// An ASN.1 INTEGER as one P-256 field element, big-endian. DER writes an integer in as few bytes
+/// as its value needs (a zero byte in front only when the top bit is set), so one scalar or
+/// coordinate in 256 comes shorter than 32 bytes and is padded back here; leading zero bytes past
+/// 32 are already gone in the `BigInt`.
+fn field_bytes(
+	i: &BigInt,
+) -> std::result::Result<elliptic_curve::FieldBytes<p256::NistP256>, FieldBytesError> {
+	let (sign, bytes) = i.to_bytes_be();
+	if sign == Sign::Minus {
+		return Err(FieldBytesError::Negative);
+	}
+	if bytes.len() > FIELD_SIZE {
+		return Err(FieldBytesError::TooLong(bytes.len()));
+	}
+	let mut out = elliptic_curve::FieldBytes::<p256::NistP256>::default();
+	out[FIELD_SIZE - bytes.len()..].copy_from_slice(&bytes);
+	Ok(out)
+}
+
 /// Passwords are encoded as base64(sha1(password)).
 pub fn encode_password(password: &[u8]) -> String {
 	BASE64_STANDARD.encode(Sha1::digest(password).as_slice())
@@ -176,23 +204,13 @@ impl EccKeyPubP256 {
 				if let (Some(ASN1Block::Integer(_, x)), Some(ASN1Block::Integer(_, y))) =
 					(blocks.get(2), blocks.get(3))
 				{
-					let field_size = elliptic_curve::FieldBytesSize::<p256::NistP256>::to_usize();
-					let to_coord = |src: &BigInt| -> Result<elliptic_curve::FieldBytes<p256::NistP256>> {
-						let (sign, mut bytes) = src.to_bytes_le();
-						if sign == Sign::Minus {
-							return Err(Error::ParsePublicKeyFailed);
-						}
-						if bytes.len() > field_size {
-							return Err(Error::WrongPublicKeyLength {
-								expected: field_size,
-								got: bytes.len(),
-							});
-						}
-						// Pad if most significant bytes are zero
-						bytes.resize(field_size, 0);
-						// Convert to big-endian
-						bytes.reverse();
-						bytes.as_slice().try_into().map_err(|_| Error::ParsePublicKeyFailed)
+					let to_coord = |src: &BigInt| {
+						field_bytes(src).map_err(|e| match e {
+							FieldBytesError::Negative => Error::ParsePublicKeyFailed,
+							FieldBytesError::TooLong(got) => {
+								Error::WrongPublicKeyLength { expected: FIELD_SIZE, got }
+							}
+						})
 					};
 					let x_coord = to_coord(x)?;
 					let y_coord = to_coord(y)?;
@@ -326,9 +344,15 @@ impl EccKeyPrivP256 {
 		Err(Error::KeyDecodeError)
 	}
 
+	/// The scalar as an ASN.1 INTEGER, as tomcrypt keys hold it.
+	fn from_integer(i: &BigInt) -> Result<Self> {
+		Self::from_short(&field_bytes(i).map_err(|_| Error::NoShortKey)?)
+	}
+
 	/// The shortest format of a private key.
 	///
-	/// This is just the `BigNum` of the private key.
+	/// This is just the `BigNum` of the private key, always 32 bytes. Shorter input is refused
+	/// rather than padded: `import` tries this form last on any bytes it is given.
 	pub fn from_short(data: &[u8]) -> Result<Self> {
 		if data.len() != 32 {
 			Err(Error::NoShortKey)
@@ -403,12 +427,12 @@ impl EccKeyPrivP256 {
 				}
 				if *len == 1 {
 					if let Some(ASN1Block::Integer(_, i)) = blocks.get(4) {
-						Self::from_short(&i.to_bytes_be().1)
+						Self::from_integer(i)
 					} else {
 						Err(Error::NoPrivateKey)
 					}
 				} else if let Some(ASN1Block::Integer(_, i)) = blocks.get(2) {
-					Self::from_short(&i.to_bytes_be().1)
+					Self::from_integer(i)
 				} else {
 					Err(Error::NoPrivateKey)
 				}
@@ -607,6 +631,132 @@ mod tests {
 		let key = EccKeyPrivP256::from_short(short.as_slice()).unwrap();
 		let short2 = key.to_short();
 		assert_eq!(short, short2);
+	}
+
+	/// A scalar invented for these tests: `zeros` leading zero bytes, the rest counting up from
+	/// where they end (1, 2, 3, … without any).
+	fn scalar_with_leading_zeros(zeros: usize) -> [u8; 32] {
+		let mut bytes = [0u8; 32];
+		for (i, b) in bytes.iter_mut().enumerate().skip(zeros) {
+			*b = i as u8 + 1;
+		}
+		bytes
+	}
+
+	/// What `to_tomcrypt` writes for `scalar_with_leading_zeros(1)` and `(2)`: the scalar as a
+	/// minimal INTEGER of 31 and 30 bytes, as libtomcrypt writes it (checked against an independent
+	/// P-256 implementation for the public point).
+	const ONE_ZERO_BYTE: &str = "MG0DAgeAAgEgAiAPqmTxeSTyvPS75nIkxJGorlQEbpwUkYRxD1ldk864ggIhAPcXeGp1\
+		uAfwp+7iUAeEa3cDjOatxuPGI6WTN/DH4qvZAh8CAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g";
+	const TWO_ZERO_BYTES: &str = "MGsDAgeAAgEgAiBg1x4TkY+Rg0YT3D5R/HA7ljWuG7D107gV8XPrZtrTQQIgaJAhl/im\
+		agUoB0YYBncay7NcJXyAM12r5fnzRvo17awCHgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fIA==";
+
+	#[test]
+	fn reads_a_scalar_written_in_31_bytes() {
+		let scalar = scalar_with_leading_zeros(1);
+		let key = EccKeyPrivP256::from_short(&scalar).unwrap();
+		assert_eq!(key.to_ts(), ONE_ZERO_BYTE);
+		let back = EccKeyPrivP256::from_ts(ONE_ZERO_BYTE).unwrap();
+		assert_eq!(back.to_short().as_slice(), &scalar);
+	}
+
+	#[test]
+	fn reads_a_scalar_written_in_30_bytes() {
+		let scalar = scalar_with_leading_zeros(2);
+		let key = EccKeyPrivP256::from_short(&scalar).unwrap();
+		assert_eq!(key.to_ts(), TWO_ZERO_BYTES);
+		let back = EccKeyPrivP256::from_ts(TWO_ZERO_BYTES).unwrap();
+		assert_eq!(back.to_short().as_slice(), &scalar);
+	}
+
+	#[test]
+	fn reads_a_short_scalar_in_the_ts3audiobot_form() {
+		let scalar = scalar_with_leading_zeros(1);
+		let der = simple_asn1::to_der(&ASN1Block::Sequence(0, vec![
+			ASN1Block::BitString(0, 2, vec![0xc0]),
+			ASN1Block::Integer(0, 32.into()),
+			ASN1Block::Integer(0, BigInt::from_bytes_be(Sign::Plus, &scalar)),
+		]))
+		.unwrap();
+		let back = EccKeyPrivP256::from_tomcrypt(&der).unwrap();
+		assert_eq!(back.to_short().as_slice(), &scalar);
+	}
+
+	#[test]
+	fn reads_a_scalar_with_extra_zero_bytes_and_refuses_a_longer_one() {
+		let scalar = scalar_with_leading_zeros(0);
+		let mut padded = vec![0u8; 3];
+		padded.extend_from_slice(&scalar);
+		let der = |value: &[u8]| {
+			let mut body = vec![0x30, 0, 0x03, 0x02, 0x07, 0x80, 0x02, 0x01, 0x20];
+			// Any public point: the reader takes the key from the scalar alone.
+			for coord in [&[0x01u8][..], &[0x02][..]] {
+				body.extend_from_slice(&[0x02, coord.len() as u8]);
+				body.extend_from_slice(coord);
+			}
+			body.extend_from_slice(&[0x02, value.len() as u8]);
+			body.extend_from_slice(value);
+			body[1] = (body.len() - 2) as u8;
+			body
+		};
+		let back = EccKeyPrivP256::from_tomcrypt(&der(&padded)).unwrap();
+		assert_eq!(back.to_short().as_slice(), &scalar);
+
+		let mut longer = vec![0x01u8];
+		longer.extend_from_slice(&scalar);
+		assert!(EccKeyPrivP256::from_tomcrypt(&der(&longer)).is_err());
+		let mut negative = vec![0x80u8];
+		negative.extend_from_slice(&scalar[1..]);
+		assert!(EccKeyPrivP256::from_tomcrypt(&der(&negative)).is_err());
+	}
+
+	#[test]
+	fn a_public_coordinate_written_short_reads_back() {
+		// Walk invented scalars until the public point's x, then its y, starts with a zero byte
+		// (one key in 256 for each).
+		for coord in 0..2 {
+			let mut scalar = scalar_with_leading_zeros(0);
+			let found = (0..20_000u32).find_map(|n| {
+				scalar[28..].copy_from_slice(&n.to_be_bytes());
+				let key = EccKeyPrivP256::from_short(&scalar).unwrap();
+				let point = key.to_pub().to_short();
+				(point[1 + 32 * coord] == 0).then_some(key)
+			});
+			let key = found.expect("a point with a short coordinate among 20000 keys");
+			let public = key.to_pub();
+			assert_eq!(EccKeyPubP256::from_ts(&public.to_ts()).unwrap(), public);
+			let back = EccKeyPrivP256::from_ts(&key.to_ts()).unwrap();
+			assert_eq!(back.to_short(), key.to_short());
+		}
+	}
+
+	#[test]
+	fn signatures_with_a_short_r_or_s_verify() {
+		let key = EccKeyPrivP256::from_short(&scalar_with_leading_zeros(0)).unwrap();
+		let public = key.to_pub();
+		let mut short = 0;
+		for n in 0..4000u32 {
+			let data = n.to_be_bytes();
+			let sig = key.clone().sign(&data);
+			// SEQUENCE { INTEGER r, INTEGER s }: r is short when its length byte is below 32.
+			let r_len = sig[3] as usize;
+			let s_len = sig[4 + r_len + 1] as usize;
+			if r_len < 32 || s_len < 32 {
+				short += 1;
+			}
+			public.verify(&data, &sig).unwrap();
+		}
+		assert!(short > 0, "no signature with a short r or s among 4000");
+	}
+
+	#[test]
+	fn random_identities_read_back() {
+		for _ in 0..20_000 {
+			let key = EccKeyPrivP256::create();
+			let back = EccKeyPrivP256::from_ts(&key.to_ts())
+				.expect("a new key reads back from the form it is written in");
+			assert_eq!(back.to_short(), key.to_short());
+		}
 	}
 
 	#[test]
