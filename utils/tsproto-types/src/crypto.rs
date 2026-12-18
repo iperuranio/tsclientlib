@@ -7,6 +7,7 @@ use curve25519_dalek_ng::constants;
 use curve25519_dalek_ng::edwards::{CompressedEdwardsY, EdwardsPoint};
 use curve25519_dalek_ng::scalar::Scalar;
 use elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
+use elliptic_curve::zeroize::Zeroizing;
 use generic_array::typenum::Unsigned;
 use num_bigint::{BigInt, Sign};
 use p256::ecdsa::signature::{Signer, Verifier};
@@ -112,18 +113,19 @@ enum FieldBytesError {
 /// An ASN.1 INTEGER as one P-256 field element, big-endian. DER writes an integer in as few bytes
 /// as its value needs (a zero byte in front only when the top bit is set), so one scalar or
 /// coordinate in 256 comes shorter than 32 bytes and is padded back here; leading zero bytes past
-/// 32 are already gone in the `BigInt`.
+/// 32 are already gone in the `BigInt`. The copies are wiped when dropped: one may be a scalar.
 fn field_bytes(
 	i: &BigInt,
-) -> std::result::Result<elliptic_curve::FieldBytes<p256::NistP256>, FieldBytesError> {
+) -> std::result::Result<Zeroizing<elliptic_curve::FieldBytes<p256::NistP256>>, FieldBytesError> {
 	let (sign, bytes) = i.to_bytes_be();
+	let bytes = Zeroizing::new(bytes);
 	if sign == Sign::Minus {
 		return Err(FieldBytesError::Negative);
 	}
 	if bytes.len() > FIELD_SIZE {
 		return Err(FieldBytesError::TooLong(bytes.len()));
 	}
-	let mut out = elliptic_curve::FieldBytes::<p256::NistP256>::default();
+	let mut out = Zeroizing::new(elliptic_curve::FieldBytes::<p256::NistP256>::default());
 	out[FIELD_SIZE - bytes.len()..].copy_from_slice(&bytes);
 	Ok(out)
 }
@@ -205,7 +207,7 @@ impl EccKeyPubP256 {
 					(blocks.get(2), blocks.get(3))
 				{
 					let to_coord = |src: &BigInt| {
-						field_bytes(src).map_err(|e| match e {
+						field_bytes(src).map(|c| *c).map_err(|e| match e {
 							FieldBytesError::Negative => Error::ParsePublicKeyFailed,
 							FieldBytesError::TooLong(got) => {
 								Error::WrongPublicKeyLength { expected: FIELD_SIZE, got }
