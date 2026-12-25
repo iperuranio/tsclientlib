@@ -72,6 +72,23 @@ fn file_date(value: &str) -> Option<OffsetDateTime> {
 	OffsetDateTime::from_unix_timestamp_nanos(i128::from(value) * nanoseconds_each).ok()
 }
 
+impl ParseError {
+	/// The field which could not be read, when the error is about one. Never its value.
+	pub fn field(&self) -> Option<&'static str> {
+		match self {
+			Self::ParameterNotFound { arg, .. }
+			| Self::ParseInt { arg, .. }
+			| Self::ParseAddr { arg, .. }
+			| Self::ParseFloat { arg, .. }
+			| Self::ParseBool { arg, .. }
+			| Self::ParseUid { arg, .. }
+			| Self::ParseDate { arg, .. }
+			| Self::InvalidValue { arg, .. } => Some(arg),
+			_ => None,
+		}
+	}
+}
+
 pub trait InMessageTrait {
 	fn new(header: &InHeader, args: CommandParser) -> Result<Self>
 	where Self: Sized;

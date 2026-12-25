@@ -103,6 +103,16 @@ fn unread_answers(
 	answers
 }
 
+/// What can be said of a message which could not be read without repeating any of its content,
+/// which can hold addresses, names and passwords.
+fn unread_message(content: &[u8], error: &ts_bookkeeping::messages::ParseError) -> StreamItem {
+	let (name, _) = CommandParser::new(content);
+	// Only a declared message gets here (any other is handed up as unknown), so the name is one of
+	// the declarations' own, whatever the server sends.
+	let name = String::from_utf8_lossy(name).into_owned();
+	StreamItem::UnreadMessage { name, field: error.field() }
+}
+
 /// Which protocol flavour to speak after UDP crypto completes.
 ///
 /// TeaSpeak needs an identity handshake (`handshakebegin` …) before `clientinit`.
@@ -282,6 +292,15 @@ pub enum StreamItem {
 		name: String,
 		/// The full command line as received, still TS-escaped.
 		content: String,
+	},
+	/// A message which is in the declarations and could not be read: it has been thrown away.
+	/// Only its name and the field at fault are told, never its content, so the line can be
+	/// written to a log. An answer lost this way still ends its command where it has a number.
+	UnreadMessage {
+		/// The command name, e.g. `notifybanlist`.
+		name: String,
+		/// The field which could not be read, by its name in this library, e.g. `Ip`.
+		field: Option<&'static str>,
 	},
 	/// Received an audio packet.
 	///
@@ -1627,7 +1646,13 @@ impl ConnectedConnection {
 				return None;
 			}
 			Err(error) => {
-				warn!(%error, "Failed to parse message");
+				let unread = unread_message(cmd.data().packet().content(), &error);
+				if let StreamItem::UnreadMessage { name, field } = &unread {
+					warn!(command = %name, ?field, "Failed to parse message");
+				}
+				// The error repeats the value at fault: only where the whole traffic is logged.
+				debug!(%error, "Failed to parse message");
+				stream_items.push_back(Ok(unread));
 				// The command it answers has ended all the same: without a word here whoever sent
 				// it would wait for ever.
 				for (handle, res) in unread_answers(cmd.data().packet().content()) {

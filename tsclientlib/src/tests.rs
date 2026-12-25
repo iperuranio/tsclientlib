@@ -2,7 +2,7 @@ use once_cell::sync::Lazy;
 use ts_bookkeeping::messages::s2c::InMessage;
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
-use crate::{unread_answers, CommandError, MessageHandle, TsError};
+use crate::{unread_answers, unread_message, CommandError, MessageHandle, StreamItem, TsError};
 
 static TRACING: Lazy<()> = Lazy::new(|| tracing_subscriber::fmt().with_test_writer().init());
 
@@ -204,4 +204,64 @@ fn an_edit_of_the_server_without_a_reason_is_read() {
 	let line = "notifyserveredited invokerid=1 invokername=someone virtualserver_name=renamed";
 	assert_eq!(count(line, r#"Some("renamed")"#), 1);
 	assert_eq!(count(line, "reason: None"), 1);
+}
+
+/// The name and field told of a line which cannot be read.
+fn told_of(line: &[u8]) -> (String, Option<&'static str>) {
+	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
+	let error = InMessage::new(&header.header(), line).unwrap_err();
+	match unread_message(line, &error) {
+		StreamItem::UnreadMessage { name, field } => (name, field),
+		other => panic!("{:?}", other),
+	}
+}
+
+/// A message thrown away is told of, by name and field and nothing of what it holds.
+#[test]
+fn a_message_not_read_is_told_without_its_content() {
+	let line = b"notifybanlist banid=secret ip=192.0.2.7 name=someone";
+	let told = told_of(line);
+	assert_eq!(told, ("notifybanlist".into(), Some("BanId")));
+	let text = format!("{:?}", told);
+	assert!(!text.contains("secret") && !text.contains("192.0.2.7") && !text.contains("someone"));
+	assert_eq!(
+		told_of(b"notifyclientdbfind x=1"),
+		("notifyclientdbfind".into(), Some("ClientDbId"))
+	);
+}
+
+/// A server can send anything: what is told of it stays small and nothing falls over.
+#[test]
+fn any_line_is_read_or_told_without_falling_over() {
+	let long = [b"notifybanlist banid=".as_slice(), &[b'9'; 100_000]].concat();
+	assert_eq!(told_of(&long), ("notifybanlist".into(), Some("BanId")));
+	assert_eq!(told_of(b"notifybanlist \xff\xfe=\xff").0, "notifybanlist");
+	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
+	let lines: &[&[u8]] = &[
+		b"notifybanlist banid=1 ip= name uid mytsid lastnickname created=1 duration=1 invokercldbid=1 invokername reason enforcements=0|banid=2 ip=x|||",
+		br"notifyfilelist cid=1 path=\/ name=a size=1 datetime=1798168973265 type=1|name=b\",
+		br"notifyfileinfo cid=1 name=\/a size=1 datetime=1798168974577924194|cid=2",
+		b"notifyclientdbfind cldbid=1|cldbid= client_nickname|x",
+		b"notifyserveredited invokerid=1 invokername=a reasonid= virtualserver_name",
+	];
+	// Every beginning of each line, as a packet cut short or made up would be.
+	for line in lines {
+		for end in 0..=line.len() {
+			if let Err(error) = InMessage::new(&header.header(), &line[..end]) {
+				unread_message(&line[..end], &error);
+			}
+		}
+	}
+}
+
+/// `clientdbinfo` is answered by a line with no command name. It names no command and carries no
+/// number, so it is handed up as it came, to whoever knows what it asked.
+#[test]
+fn a_line_without_a_command_name_is_handed_up() {
+	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
+	let line = b"client_unique_identifier=AAAA client_nickname=someone client_database_id=203";
+	match InMessage::new(&header.header(), line) {
+		Err(ts_bookkeeping::messages::ParseError::UnknownCommand(name)) => assert_eq!(name, ""),
+		other => panic!("{:?}", other),
+	}
 }
