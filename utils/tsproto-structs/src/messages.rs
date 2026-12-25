@@ -44,6 +44,8 @@ const PER_ROW: &[(&str, &str, &str)] = &[
 const OPTIONAL: &[(&str, &str)] = &[
 	// TeamSpeak 6 answers `ftgetfileinfo` with the whole path as the name and no path beside it.
 	("FileInfo", "path"),
+	// TeamSpeak 6 tells some edits of the server without a reason.
+	("ServerEdited", "reasonid"),
 ];
 
 #[derive(Deserialize, Debug, Clone)]

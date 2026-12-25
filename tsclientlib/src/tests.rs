@@ -197,3 +197,11 @@ fn what_is_told_of_one_found_stays_with_it() {
 fn a_search_answer_without_an_id_is_not_read() {
 	assert!(read("notifyclientdbfind client_nickname=someone").starts_with("not read"));
 }
+
+/// TeamSpeak 6 tells some edits of the server without `reasonid`, and they were thrown away.
+#[test]
+fn an_edit_of_the_server_without_a_reason_is_read() {
+	let line = "notifyserveredited invokerid=1 invokername=someone virtualserver_name=renamed";
+	assert_eq!(count(line, r#"Some("renamed")"#), 1);
+	assert_eq!(count(line, "reason: None"), 1);
+}
