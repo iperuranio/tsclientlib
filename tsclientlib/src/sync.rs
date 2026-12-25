@@ -66,6 +66,14 @@ pub enum SyncStreamItem {
 		/// The full command line as received, still TS-escaped.
 		content: String,
 	},
+	/// A message which could not be read. See
+	/// [`StreamItem::UnreadMessage`](super::StreamItem::UnreadMessage).
+	UnreadMessage {
+		/// The command name, e.g. `notifybanlist`.
+		name: String,
+		/// The field which could not be read.
+		field: Option<&'static str>,
+	},
 	/// Received an audio packet.
 	///
 	/// Audio packets can be handled by the [`AudioHandler`](crate::audio::AudioHandler), which
@@ -244,6 +252,9 @@ impl Stream for SyncConnection {
 						StreamItem::MessageEvent(i) => SyncStreamItem::MessageEvent(i),
 						StreamItem::UnknownCommand { name, content } => {
 							SyncStreamItem::UnknownCommand { name, content }
+						}
+						StreamItem::UnreadMessage { name, field } => {
+							SyncStreamItem::UnreadMessage { name, field }
 						}
 						#[cfg(feature = "audio")]
 						StreamItem::Audio(i) => SyncStreamItem::Audio(i),
