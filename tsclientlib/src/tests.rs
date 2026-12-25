@@ -112,3 +112,65 @@ fn a_ban_of_a_pattern_of_addresses_is_listed() {
 	let line = format!(r"notifybanlist banid=1 ip=192\\.0\\.2\\..* name {}", BAN_REST);
 	assert_eq!(count(&line, r#"ip: Some("192\\.0\\.2\\..*")"#), 1);
 }
+
+/// The date a list of files tells for one written at `datetime`, in seconds since 1970.
+fn listed_at(datetime: &str) -> Option<i64> {
+	let line = format!(r"notifyfilelist cid=1 path=\/ name=a size=1 datetime={} type=1", datetime);
+	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
+	match InMessage::new(&header.header(), line.as_bytes()).unwrap() {
+		InMessage::FileList(list) => {
+			list.iter().next().unwrap().date_time.map(|d| d.unix_timestamp())
+		}
+		other => panic!("{:?}", other),
+	}
+}
+
+/// TeamSpeak 6 counts milliseconds, which were read as seconds: the list was thrown away.
+#[test]
+fn a_file_list_in_milliseconds_is_read() {
+	let line = r"notifyfilelist cid=1 path=\/ return_code=2 name=folder size=0 datetime=1798168973265 type=0|name=a.txt size=10 datetime=1798168974577 type=1";
+	assert_eq!(count(line, "InFileListPart"), 2);
+	assert_eq!(listed_at("1798168973265"), Some(1798168973));
+}
+
+/// TeamSpeak 6 counts nanoseconds for one file, and sends no path beside the name.
+#[test]
+fn a_file_told_in_nanoseconds_without_a_path_is_read() {
+	let line = r"notifyfileinfo cid=1 name=\/a.txt size=10 datetime=1798168974577924194";
+	assert_eq!(count(line, "InFileInfoPart"), 1);
+	assert_eq!(count(line, "path: None"), 1);
+}
+
+#[test]
+fn the_size_of_a_file_date_says_its_unit() {
+	// Seconds, as TeamSpeak 3 counts, up to the last number taken for seconds.
+	assert_eq!(listed_at("1"), Some(1));
+	assert_eq!(listed_at("1798168973"), Some(1798168973));
+	assert_eq!(listed_at("99999999999"), Some(99999999999));
+	assert_eq!(listed_at("100000000000"), Some(100000000));
+	assert_eq!(listed_at("99999999999999"), Some(99999999999));
+	assert_eq!(listed_at("100000000000000000"), Some(100000000));
+	assert_eq!(listed_at("9223372036854775807"), Some(9223372036));
+}
+
+/// What makes no sense leaves the file in the list without a date.
+#[test]
+fn a_file_with_no_sense_for_a_date_is_listed_without_one() {
+	for datetime in [
+		"",
+		"0",
+		"-1",
+		"-9223372036854775808",
+		"100000000000000",
+		"99999999999999999",
+		"9223372036854775808",
+		"99999999999999999999999999999999",
+		"tomorrow",
+		"1.5",
+	] {
+		assert_eq!(listed_at(datetime), None, "{}", datetime);
+	}
+	// A row without one does not take the date of the first.
+	let line = r"notifyfilelist cid=1 path=\/ name=a size=1 datetime=1798168973 type=1|name=b size=1 type=1";
+	assert_eq!(count(line, "date_time: None"), 1);
+}

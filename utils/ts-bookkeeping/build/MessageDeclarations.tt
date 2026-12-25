@@ -149,7 +149,9 @@ impl InMessageTrait for In<#= msg.name #> {
 						b"<#= field.ts #>" => {
 							let val = arg.value().get_str()?;
 							let val = val.as_ref();
-						<# if msg.per_row.contains(a) { #>
+						<# if field.type_s == "FileDateTime" { #>
+							<#= field.get_rust_name() #> = file_date(val);
+						<# } else if msg.per_row.contains(a) { #>
 							if !val.is_empty() {
 								<#= field.get_rust_name() #> = Some({
 									<# #><#= generate_deserializer(field) #>

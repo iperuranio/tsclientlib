@@ -21,12 +21,25 @@ const ADDED_FIELDS: &[(&str, &str, &str, &str)] = &[
 	// The address of a ban is a rule: a regular expression, or nothing for a ban by name or by
 	// identity. It is not an address which can be parsed.
 	("ip@ban", "ip", "Ip", "str"),
+	// When a file was written: TeamSpeak 3 counts seconds, TeamSpeak 6 milliseconds in a list and
+	// nanoseconds for one file.
+	("datetime@file", "datetime", "DateTime", "FileDateTime"),
 ];
 
 /// Attributes which are not as declared: `(message, declared, read as)`. Each one is read from its
 /// own row alone: a row without it, or with an empty value, has none. It never takes the value of
 /// the first row, as the other attributes do.
-const PER_ROW: &[(&str, &str, &str)] = &[("BanList", "ip", "ip@ban?")];
+const PER_ROW: &[(&str, &str, &str)] = &[
+	("BanList", "ip", "ip@ban?"),
+	("FileList", "datetime", "datetime@file?"),
+	("FileInfo", "datetime", "datetime@file?"),
+];
+
+/// Attributes which a server may leave out, though they are declared as always there.
+const OPTIONAL: &[(&str, &str)] = &[
+	// TeamSpeak 6 answers `ftgetfileinfo` with the whole path as the name and no path beside it.
+	("FileInfo", "path"),
+];
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +69,15 @@ impl MessageDeclarations {
 				.unwrap_or_else(|| panic!("{} has no attribute {}", message, declared));
 			*attribute = read_as.into();
 			msg.per_row.push(read_as.into());
+		}
+		for &(message, declared) in OPTIONAL {
+			let attribute = self
+				.message_mut(message)
+				.attributes
+				.iter_mut()
+				.find(|a| *a == declared)
+				.unwrap_or_else(|| panic!("{} has no attribute {}", message, declared));
+			attribute.push('?');
 		}
 	}
 
