@@ -174,3 +174,26 @@ fn a_file_with_no_sense_for_a_date_is_listed_without_one() {
 	let line = r"notifyfilelist cid=1 path=\/ name=a size=1 datetime=1798168973 type=1|name=b size=1 type=1";
 	assert_eq!(count(line, "date_time: None"), 1);
 }
+
+/// TeamSpeak 6 answers `clientdbfind` with the database ids alone, and the answer was thrown away.
+#[test]
+fn a_search_answered_with_database_ids_alone_is_read() {
+	let line = "notifyclientdbfind cldbid=203|cldbid=4";
+	assert_eq!(count(line, "InClientDbFindPart"), 2);
+	assert_eq!(count(line, "ClientDbId(203)"), 1);
+	assert_eq!(count(line, "uid: None"), 2);
+}
+
+/// What a server tells of one is not given to the next.
+#[test]
+fn what_is_told_of_one_found_stays_with_it() {
+	let line = "notifyclientdbfind cldbid=203 client_unique_identifier=AAAA client_nickname=someone|cldbid=4";
+	assert_eq!(count(line, r#"Some("someone")"#), 1);
+	assert_eq!(count(line, "uid: None"), 1);
+}
+
+/// Without the id there is nothing to tell apart: still not an answer.
+#[test]
+fn a_search_answer_without_an_id_is_not_read() {
+	assert!(read("notifyclientdbfind client_nickname=someone").starts_with("not read"));
+}
