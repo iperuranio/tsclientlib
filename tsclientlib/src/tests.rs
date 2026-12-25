@@ -2,6 +2,8 @@ use once_cell::sync::Lazy;
 use ts_bookkeeping::messages::s2c::InMessage;
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
+use crate::{unread_answers, CommandError, MessageHandle, TsError};
+
 static TRACING: Lazy<()> = Lazy::new(|| tracing_subscriber::fmt().with_test_writer().init());
 
 pub(crate) fn create_logger() { Lazy::force(&TRACING); }
@@ -35,3 +37,37 @@ fn negative_iconid() { test_iconid("-96136942", 4198830354); }
 
 #[test]
 fn big_iconid() { test_iconid("18446744073225738240", 3811153920); }
+
+/// The answers of a line which cannot be read as a message.
+fn answers_of_unread(line: &str) -> Vec<(MessageHandle, Result<(), CommandError>)> {
+	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
+	let read = InMessage::new(&header.header(), line.as_bytes());
+	assert!(read.is_err(), "{line} is read as a message");
+	unread_answers(line.as_bytes())
+}
+
+/// An error this library does not know still ends the command it answers.
+#[test]
+fn an_error_not_read_ends_its_command() {
+	let refused = |handle| {
+		let error = CommandError { error: TsError::Undefined, missing_permission: None };
+		(MessageHandle(handle), Err(error))
+	};
+	assert_eq!(
+		answers_of_unread(r"error id=65535 msg=something\snew return_code=12"),
+		[refused(12)]
+	);
+	assert_eq!(
+		answers_of_unread("error id=65535 msg=new return_code=3|id=65535 msg=new return_code=4"),
+		[refused(3), refused(4)]
+	);
+	// Taken, with something else in the line which cannot be read.
+	assert_eq!(
+		answers_of_unread("error id=0 msg=ok failed_permid=many return_code=5"),
+		[(MessageHandle(5), Ok(()))]
+	);
+	// Nobody's: without the number of a command, or not one.
+	assert_eq!(answers_of_unread("error id=65535 msg=new"), []);
+	assert_eq!(answers_of_unread("error id=65535 msg=new return_code=mine"), []);
+	assert_eq!(answers_of_unread("notifychannelmoved return_code=6"), []);
+}

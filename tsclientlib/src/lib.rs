@@ -70,6 +70,39 @@ const HANDSHAKE_TIMEOUT: u64 = 20;
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// The answers held by an `error` line which cannot be read as a message, for example because this
+/// library does not know its error: each `return_code` in it still says which command ended. One
+/// which was not taken is refused with [`TsError::Undefined`]. Any other command holds none.
+fn unread_answers(
+	content: &[u8],
+) -> Vec<(MessageHandle, std::result::Result<(), CommandError>)> {
+	let (name, args) = CommandParser::new(content);
+	if name != b"error" {
+		return Vec::new();
+	}
+	let mut answers = Vec::new();
+	let mut handle = None;
+	let mut taken = false;
+	for item in args.chain(std::iter::once(CommandItem::NextCommand)) {
+		match item {
+			CommandItem::Argument(arg) if arg.name() == b"return_code" => {
+				handle = arg.value().get_str().ok().and_then(|c| c.parse().ok());
+			}
+			CommandItem::Argument(arg) if arg.name() == b"id" => {
+				taken = arg.value().get_raw() == b"0";
+			}
+			CommandItem::Argument(_) => {}
+			CommandItem::NextCommand => {
+				let refused = CommandError { error: TsError::Undefined, missing_permission: None };
+				let res = if taken { Ok(()) } else { Err(refused) };
+				answers.extend(handle.take().map(|h| (MessageHandle(h), res)));
+				taken = false;
+			}
+		}
+	}
+	answers
+}
+
 /// Which protocol flavour to speak after UDP crypto completes.
 ///
 /// TeaSpeak needs an identity handshake (`handshakebegin` …) before `clientinit`.
@@ -1595,6 +1628,11 @@ impl ConnectedConnection {
 			}
 			Err(error) => {
 				warn!(%error, "Failed to parse message");
+				// The command it answers has ended all the same: without a word here whoever sent
+				// it would wait for ever.
+				for (handle, res) in unread_answers(cmd.data().packet().content()) {
+					stream_items.push_back(Ok(StreamItem::MessageResult(handle, res)));
+				}
 				return None;
 			}
 		};
