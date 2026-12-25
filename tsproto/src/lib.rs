@@ -47,18 +47,22 @@ type Result<T> = std::result::Result<T, Error>;
 /// that a packet will get bigger.
 pub const MAX_UDP_PACKET_LENGTH: usize = 1500;
 
-/// The maximum number of bytes for a fragmented packet.
-#[allow(clippy::unreadable_literal)]
-const MAX_FRAGMENTS_LENGTH: usize = 40960;
+/// The maximum number of bytes of a command which comes in fragments.
+///
+/// A server tells a whole list in one command: 230 bans with long names and
+/// reasons are more than 40 kB. A command may be as long in fragments as it may
+/// be when it is decompressed. A longer one is thrown away and the connection
+/// goes on, see [`Error::CommandTooLong`].
+const MAX_FRAGMENTS_LENGTH: usize = MAX_DECOMPRESSED_SIZE as usize;
 
 /// The maximum number of packets which are stored, if they are received
 /// out-of-order.
 ///
-/// On large servers with hundreds of clients, the initial channel/client list
-/// sync can burst well over 200 command packets; a single dropped packet in
-/// that burst would otherwise abort the connection before the server's
-/// retransmit could catch up.
-const MAX_QUEUE_LEN: u16 = 4096;
+/// The longest command (`MAX_FRAGMENTS_LENGTH`) takes about 4300 packets, and
+/// all of them can arrive before the first one is sent again. A packet which is
+/// further ahead is neither stored nor acknowledged, so the other side sends it
+/// again later.
+const MAX_QUEUE_LEN: u16 = 8192;
 
 /// The maximum decompressed size of a packet.
 #[allow(clippy::unreadable_literal)]
@@ -84,6 +88,13 @@ const UDP_SINK_CAPACITY: usize = 50;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum Error {
+	/// A command is longer than this library takes, in fragments or when it is
+	/// decompressed. It is thrown away and the connection goes on.
+	///
+	/// The name is empty if it could not be read. It comes from the other side,
+	/// but it is short and holds only letters, digits and underscores.
+	#[error("Command {name:?} is too long, it was thrown away")]
+	CommandTooLong { name: String },
 	#[error("Failed to create ack packet: {0}")]
 	CreateAck(#[source] tsproto_packets::Error),
 	#[error("Failed to decompress packet: {0}")]

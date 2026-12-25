@@ -293,13 +293,16 @@ pub enum StreamItem {
 		/// The full command line as received, still TS-escaped.
 		content: String,
 	},
-	/// A message which is in the declarations and could not be read: it has been thrown away.
-	/// Only its name and the field at fault are told, never its content, so the line can be
-	/// written to a log. An answer lost this way still ends its command where it has a number.
+	/// A message which is in the declarations and could not be read, or any message which is
+	/// longer than this library takes (2 MiB): it has been thrown away. Only its name and the
+	/// field at fault are told, never its content, so the line can be written to a log. An answer
+	/// lost this way still ends its command where it has a number.
 	UnreadMessage {
-		/// The command name, e.g. `notifybanlist`.
+		/// The command name, e.g. `notifybanlist`. Empty for a message which is too long and whose
+		/// name could not be read.
 		name: String,
-		/// The field which could not be read, by its name in this library, e.g. `Ip`.
+		/// The field which could not be read, by its name in this library, e.g. `Ip`. None for a
+		/// message which is too long.
 		field: Option<&'static str>,
 	},
 	/// Received an audio packet.
@@ -1427,6 +1430,11 @@ impl Connection {
 						}
 					}
 					Poll::Ready(Some(Ok(item))) => match item {
+						ProtoStreamItem::Error(tsproto::Error::CommandTooLong { name }) => {
+							warn!(command = %name, "Threw away a message which is too long");
+							let unread = StreamItem::UnreadMessage { name, field: None };
+							return Poll::Ready(Some(Ok(unread)));
+						}
 						ProtoStreamItem::Error(error) => {
 							warn!(%error, "Connection got a non-fatal error");
 						}
