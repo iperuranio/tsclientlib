@@ -4,7 +4,7 @@
 
 ## English
 
-[tsclientlib](https://github.com/ReSpeak/tsclientlib) is a Rust library, by Flakebi and the ReSpeak contributors, to write clients and bots that speak the TeamSpeak protocol. This fork starts from [Moepchi's](https://github.com/Moepchi/tsclientlib) `webspeak3` branch, which follows the newer servers, and adds six fixes found while using the library every day in a desktop voice client.
+[tsclientlib](https://github.com/ReSpeak/tsclientlib) is a Rust library, by Flakebi and the ReSpeak contributors, to write clients and bots that speak the TeamSpeak protocol. This fork starts from [Moepchi's](https://github.com/Moepchi/tsclientlib) `webspeak3` branch, which follows the newer servers, and adds eleven fixes found while using the library every day in a desktop voice client.
 
 It is not a new library: names, API and examples are the original ones, described in [README.upstream.md](README.upstream.md).
 
@@ -18,6 +18,11 @@ It is not a new library: names, API and examples are the original ones, describe
 | Identities with a short private key are read | DER drops leading zeros, so about one identity in 256 is written in fewer than 32 bytes and was not read back. Negative values are now refused | [`b0c87b6`](https://github.com/iperuranio/tsclientlib/commit/b0c87b6) |
 | Private keys are wiped from memory | The copies made while reading a key stayed in memory after use | [`144486b`](https://github.com/iperuranio/tsclientlib/commit/144486b) |
 | An unknown error ends its command | When the server answered with an error the library does not know, whoever had sent the command waited for ever. Now it gets a refusal | [`5b52e3b`](https://github.com/iperuranio/tsclientlib/commit/5b52e3b) |
+| A ban list with a ban without an address is read | TeamSpeak sends an empty `ip` for a ban by name or by identity, and a regular expression for a rule over addresses. Both failed to parse as an address and the whole `notifybanlist` was thrown away. The address is now an optional string | [`72db351`](https://github.com/iperuranio/tsclientlib/commit/72db351) |
+| The file dates of TeamSpeak 6 are read | They were read as seconds and failed as out of range, so `notifyfilelist` and `notifyfileinfo` were thrown away whole. The size of the number now says its unit, a file whose date makes no sense is kept without one, and `notifyfileinfo` may come without a path | [`a328b18`](https://github.com/iperuranio/tsclientlib/commit/a328b18) |
+| A `clientdbfind` answer with database ids alone is read | TeamSpeak 6 answers with `cldbid` and nothing else. The unique id and the other fields were required, so the whole answer was thrown away. They are optional now | [`5cb4e15`](https://github.com/iperuranio/tsclientlib/commit/5cb4e15) |
+| An edit of the server without a reason is read | TeamSpeak 6 sends some `notifyserveredited` without `reasonid`. The reason was required, so the change never reached the state of the server which the library keeps | [`85bf408`](https://github.com/iperuranio/tsclientlib/commit/85bf408) |
+| A message which cannot be read is reported | It was thrown away with a warning which repeated the value at fault, and the application saw nothing: a list which never came looked like an empty one. A new `StreamItem::UnreadMessage` carries the name of the command and the field, never the content | [`d446cfd`](https://github.com/iperuranio/tsclientlib/commit/d446cfd) |
 
 The first one is proposed to Moepchi in [#1](https://github.com/Moepchi/tsclientlib/pull/1), still open; the others have not been proposed yet.
 
@@ -36,24 +41,24 @@ The `audio` feature, on by default, builds Opus. With CMake 4 or newer set `CMAK
 
 ### Branches
 
-- `main`: the one to use. Moepchi's `webspeak3` at [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) plus the six fixes.
-- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`: the same fixes as they were made, each branch on top of the one before. They stay because programs may point to their commits.
+- `main`: the one to use. Moepchi's `webspeak3` at [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) plus the eleven fixes.
+- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`, `banlist-empty-address`, `file-dates`, `dbfind-ids-only`, `serveredited-without-reason`, `unread-messages`: the same fixes as they were made, each branch on top of the one before. They stay because programs may point to their commits.
 - `master`, `develop`, `webspeak3`: copies of the original branches, never changed here.
 
 ### How it is kept
 
 - A fix enters `main` as one commit, with a test wherever it can be tested without a server.
 - Changes from upstream come in after they have been tried in the client that uses this fork, so `main` can be a few commits behind.
-- Tests: `cargo test --workspace`. On 25 December 2026, on macOS with Rust 1.99.1, 110 out of 111 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
+- Tests: `cargo test --workspace`. On 25 December 2026, on macOS with Rust 1.99.1, 123 out of 124 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
 - Questions about the library itself belong to the original projects.
 
 ### License and credits
 
-Apache 2.0 or MIT, at your choice, like the original: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). The library is the work of Flakebi and the [ReSpeak](https://github.com/ReSpeak/tsclientlib) contributors, the `webspeak3` support of [Moepchi](https://github.com/Moepchi/tsclientlib). Only the six commits above were made here. TeamSpeak is a trademark of TeamSpeak Systems GmbH, which has no part in this project.
+Apache 2.0 or MIT, at your choice, like the original: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). The library is the work of Flakebi and the [ReSpeak](https://github.com/ReSpeak/tsclientlib) contributors, the `webspeak3` support of [Moepchi](https://github.com/Moepchi/tsclientlib). Only the eleven commits above were made here. TeamSpeak is a trademark of TeamSpeak Systems GmbH, which has no part in this project.
 
 ## Italiano
 
-[tsclientlib](https://github.com/ReSpeak/tsclientlib) è una libreria in Rust, di Flakebi e dei collaboratori di ReSpeak, per scrivere client e bot che parlano il protocollo di TeamSpeak. Questa copia parte dal ramo `webspeak3` di [Moepchi](https://github.com/Moepchi/tsclientlib), che segue i server più recenti, e aggiunge sei correzioni nate usando la libreria ogni giorno in un client vocale per computer.
+[tsclientlib](https://github.com/ReSpeak/tsclientlib) è una libreria in Rust, di Flakebi e dei collaboratori di ReSpeak, per scrivere client e bot che parlano il protocollo di TeamSpeak. Questa copia parte dal ramo `webspeak3` di [Moepchi](https://github.com/Moepchi/tsclientlib), che segue i server più recenti, e aggiunge undici correzioni nate usando la libreria ogni giorno in un client vocale per computer.
 
 Non è una libreria nuova: nomi, API ed esempi sono quelli originali, descritti in [README.upstream.md](README.upstream.md) (in inglese).
 
@@ -67,6 +72,11 @@ Non è una libreria nuova: nomi, API ed esempi sono quelli originali, descritti 
 | Le identità con chiave corta si leggono | DER toglie gli zeri iniziali: circa un'identità su 256 occupa meno di 32 byte e non veniva riletta. I valori negativi ora sono rifiutati | [`b0c87b6`](https://github.com/iperuranio/tsclientlib/commit/b0c87b6) |
 | Le chiavi private si cancellano dalla memoria | Le copie fatte durante la lettura restavano in memoria dopo l'uso | [`144486b`](https://github.com/iperuranio/tsclientlib/commit/144486b) |
 | Un errore sconosciuto chiude il suo comando | Se il server rispondeva con un errore che la libreria non conosce, chi aveva mandato il comando aspettava per sempre. Ora riceve un rifiuto | [`5b52e3b`](https://github.com/iperuranio/tsclientlib/commit/5b52e3b) |
+| Si legge una lista dei ban con un ban senza indirizzo | TeamSpeak manda un `ip` vuoto per un ban per nome o per identità, e un'espressione regolare per una regola sugli indirizzi. Entrambi fallivano come indirizzo e tutto il `notifybanlist` veniva scartato. L'indirizzo ora è una stringa facoltativa | [`72db351`](https://github.com/iperuranio/tsclientlib/commit/72db351) |
+| Si leggono le date dei file di TeamSpeak 6 | Venivano lette come secondi e fallivano come fuori intervallo, quindi `notifyfilelist` e `notifyfileinfo` venivano scartati per intero. Ora la grandezza del numero dice la sua unità, un file con una data senza senso resta senza data, e `notifyfileinfo` può arrivare senza percorso | [`a328b18`](https://github.com/iperuranio/tsclientlib/commit/a328b18) |
+| Si legge una risposta di `clientdbfind` con i soli id del database | TeamSpeak 6 risponde con `cldbid` e nient'altro. L'id univoco e gli altri campi erano obbligatori, quindi tutta la risposta veniva scartata. Ora sono facoltativi | [`5cb4e15`](https://github.com/iperuranio/tsclientlib/commit/5cb4e15) |
+| Si legge una modifica del server senza motivo | TeamSpeak 6 manda alcuni `notifyserveredited` senza `reasonid`. Il motivo era obbligatorio, quindi la modifica non arrivava mai allo stato del server che la libreria tiene | [`85bf408`](https://github.com/iperuranio/tsclientlib/commit/85bf408) |
+| Un messaggio illeggibile viene segnalato | Veniva scartato con un avviso che ripeteva il valore sbagliato, e l'applicazione non vedeva nulla: una lista che non arrivava mai sembrava vuota. Un nuovo `StreamItem::UnreadMessage` porta il nome del comando e il campo, mai il contenuto | [`d446cfd`](https://github.com/iperuranio/tsclientlib/commit/d446cfd) |
 
 La prima è proposta a Moepchi nella [#1](https://github.com/Moepchi/tsclientlib/pull/1), ancora aperta; le altre non sono ancora state proposte.
 
@@ -85,17 +95,17 @@ La funzione `audio`, attiva di serie, costruisce Opus. Con CMake 4 o più recent
 
 ### Rami
 
-- `main`: quello da usare. È `webspeak3` di Moepchi al commit [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) più le sei correzioni.
-- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`: le stesse correzioni come sono nate, ogni ramo sopra il precedente. Restano perché qualche programma può puntare ai loro commit.
+- `main`: quello da usare. È `webspeak3` di Moepchi al commit [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) più le undici correzioni.
+- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`, `banlist-empty-address`, `file-dates`, `dbfind-ids-only`, `serveredited-without-reason`, `unread-messages`: le stesse correzioni come sono nate, ogni ramo sopra il precedente. Restano perché qualche programma può puntare ai loro commit.
 - `master`, `develop`, `webspeak3`: copie dei rami originali, qui mai modificate.
 
 ### Come è mantenuta
 
 - Una correzione entra in `main` come un solo commit, con un test ogni volta che si può provare senza un server.
 - Le novità dell'originale entrano dopo essere state provate nel client che usa questa copia: `main` può quindi essere indietro di qualche commit.
-- Test: `cargo test --workspace`. Il 25 dicembre 2026, su macOS con Rust 1.99.1, ne passano 110 su 111. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
+- Test: `cargo test --workspace`. Il 25 dicembre 2026, su macOS con Rust 1.99.1, ne passano 123 su 124. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
 - Le domande sulla libreria in sé vanno ai progetti originali.
 
 ### Licenza e autori
 
-Apache 2.0 o MIT, a scelta, come l'originale: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). La libreria è opera di Flakebi e dei collaboratori di [ReSpeak](https://github.com/ReSpeak/tsclientlib), il supporto `webspeak3` è di [Moepchi](https://github.com/Moepchi/tsclientlib). Qui sono nati solo i sei commit elencati. TeamSpeak è un marchio di TeamSpeak Systems GmbH, che non ha parte in questo progetto.
+Apache 2.0 o MIT, a scelta, come l'originale: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). La libreria è opera di Flakebi e dei collaboratori di [ReSpeak](https://github.com/ReSpeak/tsclientlib), il supporto `webspeak3` è di [Moepchi](https://github.com/Moepchi/tsclientlib). Qui sono nati solo gli undici commit elencati. TeamSpeak è un marchio di TeamSpeak Systems GmbH, che non ha parte in questo progetto.
