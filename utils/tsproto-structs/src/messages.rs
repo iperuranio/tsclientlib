@@ -7,7 +7,26 @@ use crate::*;
 pub const DATA_STR: &str =
 	include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/declarations/Messages.toml"));
 
-pub static DATA: Lazy<MessageDeclarations> = Lazy::new(|| toml::from_str(DATA_STR).unwrap());
+pub static DATA: Lazy<MessageDeclarations> = Lazy::new(|| {
+	let mut data: MessageDeclarations = toml::from_str(DATA_STR).unwrap();
+	data.correct();
+	data
+});
+
+/// Where servers send something else than the declarations say. The declarations are a repository
+/// of their own, so the differences are written here, over them.
+///
+/// Fields which the declarations do not have: `(map, name on the wire, name in Rust, type)`.
+const ADDED_FIELDS: &[(&str, &str, &str, &str)] = &[
+	// The address of a ban is a rule: a regular expression, or nothing for a ban by name or by
+	// identity. It is not an address which can be parsed.
+	("ip@ban", "ip", "Ip", "str"),
+];
+
+/// Attributes which are not as declared: `(message, declared, read as)`. Each one is read from its
+/// own row alone: a row without it, or with an empty value, has none. It never takes the value of
+/// the first row, as the other attributes do.
+const PER_ROW: &[(&str, &str, &str)] = &[("BanList", "ip", "ip@ban?")];
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +36,37 @@ pub struct MessageDeclarations {
 }
 
 impl MessageDeclarations {
+	fn correct(&mut self) {
+		for &(map, ts, pretty, type_s) in ADDED_FIELDS {
+			self.fields.push(Field {
+				map: map.into(),
+				ts: ts.into(),
+				pretty: pretty.into(),
+				type_s: type_s.into(),
+				modifier: None,
+			});
+		}
+		// A correction which finds nothing to correct is a mistake, not something to pass over.
+		for &(message, declared, read_as) in PER_ROW {
+			let msg = self.message_mut(message);
+			let attribute = msg
+				.attributes
+				.iter_mut()
+				.find(|a| *a == declared)
+				.unwrap_or_else(|| panic!("{} has no attribute {}", message, declared));
+			*attribute = read_as.into();
+			msg.per_row.push(read_as.into());
+		}
+	}
+
+	fn message_mut(&mut self, name: &str) -> &mut Message {
+		self.msg_group
+			.iter_mut()
+			.flat_map(|g| g.msg.iter_mut())
+			.find(|m| m.name == name)
+			.unwrap_or_else(|| panic!("Cannot find message {}", name))
+	}
+
 	pub fn get_message_opt(&self, name: &str) -> Option<&Message> {
 		self.msg_group.iter().flat_map(|g| g.msg.iter()).find(|m| m.name == name)
 	}
@@ -98,6 +148,9 @@ pub struct Message {
 	/// How TeamSpeak calls this message.
 	pub notify: Option<String>,
 	pub attributes: Vec<String>,
+	/// The attributes which are read from their own row alone, see `PER_ROW`.
+	#[serde(skip)]
+	pub per_row: Vec<String>,
 }
 
 impl Field {

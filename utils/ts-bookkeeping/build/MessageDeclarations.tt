@@ -128,7 +128,9 @@ impl InMessageTrait for In<#= msg.name #> {
 							""
 						}; #>
 						<#= field.get_rust_name() #>: <#= field.get_rust_name() #>
-						<# if !a.ends_with('?') { /* is not optional */ #>
+						<# if msg.per_row.contains(a) { #>
+							.take(),
+						<# } else if !a.ends_with('?') { /* is not optional */ #>
 							.take()
 							.or_else(|| list.first().map(|p| p.<#= field.get_rust_name() #><#= transform_func #>))
 							.ok_or(ParseError::ParameterNotFound { arg: "<#= field.pretty #>", name: "<#= msg.name #>", })?,
@@ -147,9 +149,17 @@ impl InMessageTrait for In<#= msg.name #> {
 						b"<#= field.ts #>" => {
 							let val = arg.value().get_str()?;
 							let val = val.as_ref();
+						<# if msg.per_row.contains(a) { #>
+							if !val.is_empty() {
+								<#= field.get_rust_name() #> = Some({
+									<# #><#= generate_deserializer(field) #>
+								});
+							}
+						<# } else { #>
 							<#= field.get_rust_name() #> = Some({
 								<# #><#= generate_deserializer(field) #>
 							});
+						<# } #>
 						}
 					<# } #>
 					<# if msg_group.default.response { #>

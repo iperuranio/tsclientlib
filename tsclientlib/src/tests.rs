@@ -71,3 +71,44 @@ fn an_error_not_read_ends_its_command() {
 	assert_eq!(answers_of_unread("error id=65535 msg=new return_code=mine"), []);
 	assert_eq!(answers_of_unread("notifychannelmoved return_code=6"), []);
 }
+
+/// What a message reads as, or the reason it does not.
+fn read(line: &str) -> String {
+	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
+	match InMessage::new(&header.header(), line.as_bytes()) {
+		Ok(message) => format!("{:?}", message),
+		Err(error) => format!("not read: {}", error),
+	}
+}
+
+/// How often `part` stands in what `line` reads as.
+fn count(line: &str, part: &str) -> usize {
+	let read = read(line);
+	assert!(!read.starts_with("not read"), "{}: {}", line, read);
+	read.matches(part).count()
+}
+
+/// The arguments of a ban after its address and name, as a TeamSpeak 6 server sends them.
+const BAN_REST: &str = "uid mytsid lastnickname created=1798000000 duration=600 invokercldbid=4 \
+	invokername=someone invokeruid=AAAA reason=why enforcements=0";
+
+/// A ban by name or by identity has no address. It is sent empty, and the whole list of bans was
+/// thrown away for it.
+#[test]
+fn a_ban_without_an_address_is_listed() {
+	let line = format!(
+		r"notifybanlist banid=1 ip=192.0.2.7 name {rest}|banid=2 ip= name=kept-out.* {rest}|banid=3 name=other.* {rest}",
+		rest = BAN_REST
+	);
+	assert_eq!(count(&line, "InBanListPart"), 3);
+	assert_eq!(count(&line, r#"ip: Some("192.0.2.7")"#), 1);
+	// Neither the empty address nor the absent one takes the one of the first row.
+	assert_eq!(count(&line, "ip: None"), 2);
+}
+
+/// An address rule is a regular expression, which no address parser reads.
+#[test]
+fn a_ban_of_a_pattern_of_addresses_is_listed() {
+	let line = format!(r"notifybanlist banid=1 ip=192\\.0\\.2\\..* name {}", BAN_REST);
+	assert_eq!(count(&line, r#"ip: Some("192\\.0\\.2\\..*")"#), 1);
+}
