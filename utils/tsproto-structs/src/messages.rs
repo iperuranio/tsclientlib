@@ -33,6 +33,11 @@ const PER_ROW: &[(&str, &str, &str)] = &[
 	("BanList", "ip", "ip@ban?"),
 	("FileList", "datetime", "datetime@file?"),
 	("FileInfo", "datetime", "datetime@file?"),
+	// TeamSpeak 6 answers `clientdbfind` with the database ids alone.
+	("ClientDbFind", "client_unique_identifier", "client_unique_identifier?"),
+	("ClientDbFind", "client_nickname", "client_nickname?"),
+	("ClientDbFind", "client_lastconnected", "client_lastconnected?"),
+	("ClientDbFind", "client_totalconnections", "client_totalconnections?"),
 ];
 
 /// Attributes which a server may leave out, though they are declared as always there.
