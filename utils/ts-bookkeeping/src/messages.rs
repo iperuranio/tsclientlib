@@ -51,6 +51,27 @@ pub enum ParseError {
 	InvalidValue { arg: &'static str, value: String },
 }
 
+/// When a file was written, from what a server says. TeamSpeak 3 counts seconds, TeamSpeak 6
+/// milliseconds in `notifyfilelist` and nanoseconds in `notifyfileinfo`. Nothing says which it is
+/// but the size of the number:
+///
+/// - 1 to 10^11 - 1: seconds (as milliseconds these would be before March 1973)
+/// - 10^11 to 10^14 - 1: milliseconds (as seconds these would be after the year 5000)
+/// - 10^17 and up: nanoseconds, which reach the year 2262 in 64 bits
+///
+/// Anything else (nothing, zero or less, between 10^14 and 10^17, not a number, past the year 9999)
+/// is no date: the file is kept, without one.
+fn file_date(value: &str) -> Option<OffsetDateTime> {
+	let value: i64 = value.parse().ok()?;
+	let nanoseconds_each: i128 = match value {
+		1..=99_999_999_999 => 1_000_000_000,
+		100_000_000_000..=99_999_999_999_999 => 1_000_000,
+		100_000_000_000_000_000.. => 1,
+		_ => return None,
+	};
+	OffsetDateTime::from_unix_timestamp_nanos(i128::from(value) * nanoseconds_each).ok()
+}
+
 pub trait InMessageTrait {
 	fn new(header: &InHeader, args: CommandParser) -> Result<Self>
 	where Self: Sized;

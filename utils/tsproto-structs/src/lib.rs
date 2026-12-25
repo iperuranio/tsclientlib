@@ -184,7 +184,7 @@ impl InnerRustType {
 impl FromStr for InnerRustType {
 	type Err = fmt::Error;
 	fn from_str(s: &str) -> Result<Self> {
-		if s == "DateTime" {
+		if s == "DateTime" || s == "FileDateTime" {
 			Ok(Self::Primitive("OffsetDateTime".into()))
 		} else if s.starts_with("Duration") {
 			Ok(Self::Primitive("Duration".into()))
