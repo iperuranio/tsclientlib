@@ -40,6 +40,12 @@ const PER_ROW: &[(&str, &str, &str)] = &[
 	("ClientDbFind", "client_totalconnections", "client_totalconnections?"),
 ];
 
+/// Attributes which a message has and the declarations do not say: `(message, attribute)`.
+const ADDED: &[(&str, &str)] = &[
+	// A file transfer refused for lack of a permission names it, as a refused command does.
+	("FiletransferStatus", "failed_permid?"),
+];
+
 /// Attributes which a server may leave out, though they are declared as always there.
 const OPTIONAL: &[(&str, &str)] = &[
 	// TeamSpeak 6 answers `ftgetfileinfo` with the whole path as the name and no path beside it.
@@ -76,6 +82,17 @@ impl MessageDeclarations {
 				.unwrap_or_else(|| panic!("{} has no attribute {}", message, declared));
 			*attribute = read_as.into();
 			msg.per_row.push(read_as.into());
+		}
+		for &(message, attribute) in ADDED {
+			let msg = self.message_mut(message);
+			let bare = attribute.trim_end_matches('?');
+			assert!(
+				!msg.attributes.iter().any(|a| a.trim_end_matches('?') == bare),
+				"{} has an attribute {} already",
+				message,
+				bare
+			);
+			msg.attributes.push(attribute.into());
 		}
 		for &(message, declared) in OPTIONAL {
 			let attribute = self

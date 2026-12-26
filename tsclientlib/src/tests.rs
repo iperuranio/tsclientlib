@@ -265,3 +265,28 @@ fn a_line_without_a_command_name_is_handed_up() {
 		other => panic!("{:?}", other),
 	}
 }
+
+/// A transfer refused for lack of a permission names it (lines of TeamSpeak 6.0.0-beta15.1), and one
+/// which failed for another reason names none.
+#[test]
+fn a_refused_transfer_names_its_permission() {
+	let missing = |line: &str| {
+		let InMessage::FiletransferStatus(message) = parse_msg(line) else {
+			panic!("{line} is no status of a transfer");
+		};
+		let part = message.iter().next().unwrap();
+		(part.status, part.missing_permission_id.map(|p| p.0))
+	};
+	assert_eq!(
+		missing(
+			r"notifystatusfiletransfer clientftfid=21 status=2568 failed_permid=241 msg=insufficient\sclient\spermissions\s(failed\son\si_ft_needed_file_upload_power) size=0"
+		),
+		(TsError::PermissionsClientInsufficient, Some(241))
+	);
+	assert_eq!(
+		missing(
+			r"notifystatusfiletransfer clientftfid=12 status=2050 msg=file\salready\sexists size=10"
+		),
+		(TsError::FileAlreadyExists, None)
+	);
+}

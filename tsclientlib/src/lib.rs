@@ -228,6 +228,8 @@ pub struct FileDownloadResult {
 	/// The size of the requested file.
 	// TODO The rest of the size when a seek_position is specified?
 	pub size: u64,
+	/// The number by which the server knows this transfer: the one `ftstop` takes.
+	pub server_filetransfer_id: u16,
 	/// The stream where the file can be downloaded.
 	pub stream: TcpStream,
 }
@@ -240,6 +242,8 @@ pub struct FileUploadResult {
 	/// The size of the already uploaded part when `resume` was set to `true`
 	/// in [`Connection::upload_file`].
 	pub seek_position: u64,
+	/// The number by which the server knows this transfer: the one `ftstop` takes.
+	pub server_filetransfer_id: u16,
 	/// The stream where the file can be uploaded.
 	pub stream: TcpStream,
 }
@@ -1695,6 +1699,7 @@ impl ConnectedConnection {
 				let addr = self.filetransfer_tcp_addr(msg.ip, msg.port, "download");
 				let key = msg.filetransfer_key.clone();
 				let size = msg.size;
+				let server_filetransfer_id = msg.server_filetransfer_id;
 
 				let fut = Box::new(async move {
 					let addr = addr;
@@ -1711,7 +1716,8 @@ impl ConnectedConnection {
 				})
 				.map(move |res| match res {
 					Ok(stream) => {
-						StreamItem::FileDownload(ft_id, FileDownloadResult { size, stream })
+						let result = FileDownloadResult { size, server_filetransfer_id, stream };
+						StreamItem::FileDownload(ft_id, result)
 					}
 					Err(e) => StreamItem::FiletransferFailed(ft_id, e),
 				});
@@ -1724,6 +1730,7 @@ impl ConnectedConnection {
 				let addr = self.filetransfer_tcp_addr(msg.ip, msg.port, "upload");
 				let key = msg.filetransfer_key.clone();
 				let seek_position = msg.seek_position;
+				let server_filetransfer_id = msg.server_filetransfer_id;
 
 				let fut = Box::new(async move {
 					let addr = addr;
@@ -1740,7 +1747,9 @@ impl ConnectedConnection {
 				})
 				.map(move |res| match res {
 					Ok(stream) => {
-						StreamItem::FileUpload(ft_id, FileUploadResult { seek_position, stream })
+						let result =
+							FileUploadResult { seek_position, server_filetransfer_id, stream };
+						StreamItem::FileUpload(ft_id, result)
 					}
 					Err(e) => StreamItem::FiletransferFailed(ft_id, e),
 				});
@@ -1750,7 +1759,10 @@ impl ConnectedConnection {
 		} else if let InMessage::FiletransferStatus(msg) = &msg {
 			for msg in msg.iter() {
 				let ft_id = FiletransferHandle(msg.client_filetransfer_id);
-				let err = CommandError { error: msg.status, missing_permission: None };
+				let err = CommandError {
+					error: msg.status,
+					missing_permission: msg.missing_permission_id,
+				};
 				stream_items.push_back(Ok(StreamItem::FiletransferFailed(ft_id, err.into())));
 			}
 		} else if let InMessage::ClientConnectionInfoUpdateRequest(_) = &msg {
