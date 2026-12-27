@@ -4,7 +4,7 @@
 
 ## English
 
-[tsclientlib](https://github.com/ReSpeak/tsclientlib) is a Rust library, by Flakebi and the ReSpeak contributors, to write clients and bots that speak the TeamSpeak protocol. This fork starts from [Moepchi's](https://github.com/Moepchi/tsclientlib) `webspeak3` branch, which follows the newer servers, and adds twelve fixes found while using the library every day in a desktop voice client.
+[tsclientlib](https://github.com/ReSpeak/tsclientlib) is a Rust library, by Flakebi and the ReSpeak contributors, to write clients and bots that speak the TeamSpeak protocol. This fork starts from [Moepchi's](https://github.com/Moepchi/tsclientlib) `webspeak3` branch, which follows the newer servers, and adds thirteen fixes found while using the library every day in a desktop voice client.
 
 It is not a new library: names, API and examples are the original ones, described in [README.upstream.md](README.upstream.md).
 
@@ -24,10 +24,11 @@ It is not a new library: names, API and examples are the original ones, describe
 | An edit of the server without a reason is read | TeamSpeak 6 sends some `notifyserveredited` without `reasonid`. The reason was required, so the change never reached the state of the server which the library keeps | [`85bf408`](https://github.com/iperuranio/tsclientlib/commit/85bf408) |
 | A message which cannot be read is reported | It was thrown away with a warning which repeated the value at fault, and the application saw nothing: a list which never came looked like an empty one. A new `StreamItem::UnreadMessage` carries the name of the command and the field, never the content | [`d446cfd`](https://github.com/iperuranio/tsclientlib/commit/d446cfd) |
 | A long list no longer ends the connection | A command of more than 40 kB in fragments, such as a list of a few hundred bans, ended the connection. Up to 2 MiB is read now, and a longer one is thrown away and told as `StreamItem::UnreadMessage` | [`826fffe`](https://github.com/iperuranio/tsclientlib/commit/826fffe) |
+| A file transfer can be stopped on the server | `ftstop` wants the number the server gives to a transfer, and it was thrown away. `FileDownloadResult` and `FileUploadResult` carry it now, and a transfer refused for lack of a permission says which one | [`71888e2`](https://github.com/iperuranio/tsclientlib/commit/71888e2) |
 
 The first one is proposed to Moepchi in [#1](https://github.com/Moepchi/tsclientlib/pull/1), still open; the others have not been proposed yet.
 
-The API of `tsclientlib` stays the same. Code that uses `tsproto-types` directly sees the key types of `p256` 0.14.
+The names of the `tsclientlib` API stay the same; a few fields were added or became optional, as the table says. Code that uses `tsproto-types` directly sees the key types of `p256` 0.14.
 
 ### Use it
 
@@ -42,24 +43,24 @@ The `audio` feature, on by default, builds Opus. With CMake 4 or newer set `CMAK
 
 ### Branches
 
-- `main`: the one to use. Moepchi's `webspeak3` at [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) plus the twelve fixes.
-- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`, `banlist-empty-address`, `file-dates`, `dbfind-ids-only`, `serveredited-without-reason`, `unread-messages`, `long-answers`: the same fixes as they were made, each branch on top of the one before. They stay because programs may point to their commits.
+- `main`: the one to use. Moepchi's `webspeak3` at [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) plus the thirteen fixes.
+- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`, `banlist-empty-address`, `file-dates`, `dbfind-ids-only`, `serveredited-without-reason`, `unread-messages`, `long-answers`, `transfer-numbers`: the same fixes as they were made, each branch on top of the one before. They stay because programs may point to their commits.
 - `master`, `develop`, `webspeak3`: copies of the original branches, never changed here.
 
 ### How it is kept
 
 - A fix enters `main` as one commit, with a test wherever it can be tested without a server.
 - Changes from upstream come in after they have been tried in the client that uses this fork, so `main` can be a few commits behind.
-- Tests: `cargo test --workspace`. On 25 December 2026, on macOS with Rust 1.99.1, 127 out of 128 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
+- Tests: `cargo test --workspace`. On 27 December 2026, on Debian with Rust 1.99.1, 128 out of 129 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
 - Questions about the library itself belong to the original projects.
 
 ### License and credits
 
-Apache 2.0 or MIT, at your choice, like the original: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). The library is the work of Flakebi and the [ReSpeak](https://github.com/ReSpeak/tsclientlib) contributors, the `webspeak3` support of [Moepchi](https://github.com/Moepchi/tsclientlib). Only the twelve commits above were made here. TeamSpeak is a trademark of TeamSpeak Systems GmbH, which has no part in this project.
+Apache 2.0 or MIT, at your choice, like the original: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). The library is the work of Flakebi and the [ReSpeak](https://github.com/ReSpeak/tsclientlib) contributors, the `webspeak3` support of [Moepchi](https://github.com/Moepchi/tsclientlib). Only the thirteen commits above were made here. TeamSpeak is a trademark of TeamSpeak Systems GmbH, which has no part in this project.
 
 ## Italiano
 
-[tsclientlib](https://github.com/ReSpeak/tsclientlib) è una libreria in Rust, di Flakebi e dei collaboratori di ReSpeak, per scrivere client e bot che parlano il protocollo di TeamSpeak. Questa copia parte dal ramo `webspeak3` di [Moepchi](https://github.com/Moepchi/tsclientlib), che segue i server più recenti, e aggiunge dodici correzioni nate usando la libreria ogni giorno in un client vocale per computer.
+[tsclientlib](https://github.com/ReSpeak/tsclientlib) è una libreria in Rust, di Flakebi e dei collaboratori di ReSpeak, per scrivere client e bot che parlano il protocollo di TeamSpeak. Questa copia parte dal ramo `webspeak3` di [Moepchi](https://github.com/Moepchi/tsclientlib), che segue i server più recenti, e aggiunge tredici correzioni nate usando la libreria ogni giorno in un client vocale per computer.
 
 Non è una libreria nuova: nomi, API ed esempi sono quelli originali, descritti in [README.upstream.md](README.upstream.md) (in inglese).
 
@@ -79,10 +80,11 @@ Non è una libreria nuova: nomi, API ed esempi sono quelli originali, descritti 
 | Si legge una modifica del server senza motivo | TeamSpeak 6 manda alcuni `notifyserveredited` senza `reasonid`. Il motivo era obbligatorio, quindi la modifica non arrivava mai allo stato del server che la libreria tiene | [`85bf408`](https://github.com/iperuranio/tsclientlib/commit/85bf408) |
 | Un messaggio illeggibile viene segnalato | Veniva scartato con un avviso che ripeteva il valore sbagliato, e l'applicazione non vedeva nulla: una lista che non arrivava mai sembrava vuota. Un nuovo `StreamItem::UnreadMessage` porta il nome del comando e il campo, mai il contenuto | [`d446cfd`](https://github.com/iperuranio/tsclientlib/commit/d446cfd) |
 | Una lista lunga non chiude più la connessione | Un comando di più di 40 kB a frammenti, come una lista di qualche centinaio di ban, chiudeva la connessione. Ora si legge fino a 2 MiB, e uno più lungo viene scartato e segnalato come `StreamItem::UnreadMessage` | [`826fffe`](https://github.com/iperuranio/tsclientlib/commit/826fffe) |
+| Un trasferimento di file si può fermare sul server | `ftstop` vuole il numero che il server dà al trasferimento, e veniva scartato. Ora sta in `FileDownloadResult` e `FileUploadResult`, e un trasferimento rifiutato per un permesso mancante dice quale | [`71888e2`](https://github.com/iperuranio/tsclientlib/commit/71888e2) |
 
 La prima è proposta a Moepchi nella [#1](https://github.com/Moepchi/tsclientlib/pull/1), ancora aperta; le altre non sono ancora state proposte.
 
-L'API di `tsclientlib` resta la stessa. Chi usa direttamente `tsproto-types` vede i tipi delle chiavi di `p256` 0.14.
+I nomi dell'API di `tsclientlib` restano gli stessi; qualche campo è stato aggiunto o è diventato facoltativo, come dice la tabella. Chi usa direttamente `tsproto-types` vede i tipi delle chiavi di `p256` 0.14.
 
 ### Come si usa
 
@@ -97,17 +99,17 @@ La funzione `audio`, attiva di serie, costruisce Opus. Con CMake 4 o più recent
 
 ### Rami
 
-- `main`: quello da usare. È `webspeak3` di Moepchi al commit [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) più le dodici correzioni.
-- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`, `banlist-empty-address`, `file-dates`, `dbfind-ids-only`, `serveredited-without-reason`, `unread-messages`, `long-answers`: le stesse correzioni come sono nate, ogni ramo sopra il precedente. Restano perché qualche programma può puntare ai loro commit.
+- `main`: quello da usare. È `webspeak3` di Moepchi al commit [`2e77949`](https://github.com/Moepchi/tsclientlib/commit/2e77949) più le tredici correzioni.
+- `flush-queued-pings`, `udp-no-buffer`, `p256-0.14`, `scalar-padding`, `unread-error-answers`, `banlist-empty-address`, `file-dates`, `dbfind-ids-only`, `serveredited-without-reason`, `unread-messages`, `long-answers`, `transfer-numbers`: le stesse correzioni come sono nate, ogni ramo sopra il precedente. Restano perché qualche programma può puntare ai loro commit.
 - `master`, `develop`, `webspeak3`: copie dei rami originali, qui mai modificate.
 
 ### Come è mantenuta
 
 - Una correzione entra in `main` come un solo commit, con un test ogni volta che si può provare senza un server.
 - Le novità dell'originale entrano dopo essere state provate nel client che usa questa copia: `main` può quindi essere indietro di qualche commit.
-- Test: `cargo test --workspace`. Il 25 dicembre 2026, su macOS con Rust 1.99.1, ne passano 127 su 128. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
+- Test: `cargo test --workspace`. Il 27 dicembre 2026, su Debian con Rust 1.99.1, ne passano 128 su 129. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
 - Le domande sulla libreria in sé vanno ai progetti originali.
 
 ### Licenza e autori
 
-Apache 2.0 o MIT, a scelta, come l'originale: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). La libreria è opera di Flakebi e dei collaboratori di [ReSpeak](https://github.com/ReSpeak/tsclientlib), il supporto `webspeak3` è di [Moepchi](https://github.com/Moepchi/tsclientlib). Qui sono nati solo i dodici commit elencati. TeamSpeak è un marchio di TeamSpeak Systems GmbH, che non ha parte in questo progetto.
+Apache 2.0 o MIT, a scelta, come l'originale: [LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT). La libreria è opera di Flakebi e dei collaboratori di [ReSpeak](https://github.com/ReSpeak/tsclientlib), il supporto `webspeak3` è di [Moepchi](https://github.com/Moepchi/tsclientlib). Qui sono nati solo i tredici commit elencati. TeamSpeak è un marchio di TeamSpeak Systems GmbH, che non ha parte in questo progetto.
