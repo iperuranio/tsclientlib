@@ -4,7 +4,10 @@ use ts_bookkeeping::messages::s2c::InMessage;
 use ts_bookkeeping::ChannelId;
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
-use crate::{unread_entry_refusal, unread_message, unread_refusals, Error, StreamItem, TsError};
+use crate::{
+	untaken_message, unread_entry_refusal, unread_message, unread_refusals, Error, StreamItem,
+	TsError,
+};
 
 static TRACING: Lazy<()> = Lazy::new(|| tracing_subscriber::fmt().with_test_writer().init());
 
@@ -486,4 +489,24 @@ fn the_name_of_a_command_is_made_fit_for_a_log() {
 	assert_eq!(crate::command_name(b"notifyx"), "notifyx");
 	assert_eq!(crate::command_name("a\n\u{202e}b".as_bytes()), "ab");
 	assert_eq!(crate::command_name(&[b'a'; 5000]).len(), 200);
+}
+
+/// A message about a client or a channel the book does not have was dropped with a warning alone.
+#[test]
+fn a_message_the_book_does_not_take_is_told_by_name() {
+	let mut book = book_after(&[CREATED.into()]);
+	for (line, name, missing) in [
+		("notifyclientmoved ctid=2 reasonid=0 clid=9", "notifyclientmoved", Some("Client")),
+		("notifychanneledited cid=77 reasonid=10 channel_name=secret", "notifychanneledited", Some("Channel")),
+		("notifytextmessage targetmode=1 msg=secret invokerid=3 invokername=someone", "notifytextmessage", None),
+	] {
+		let msg = parse_msg(line);
+		let error = book.handle_command(&msg).expect_err(line);
+		match untaken_message(&msg, &error) {
+			StreamItem::UnreadMessage { name: told, field } => {
+				assert_eq!((told.as_str(), field), (name, missing))
+			}
+			other => panic!("{other:?}"),
+		}
+	}
 }

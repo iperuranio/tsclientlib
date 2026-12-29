@@ -194,6 +194,12 @@ fn unread_message(content: &[u8], error: &ts_bookkeeping::messages::ParseError) 
 	StreamItem::UnreadMessage { name, field: error.field() }
 }
 
+/// What can be said of a message which was read and which the book could not take, for example
+/// because it is about a client the book does not have: its events are lost, all of them.
+fn untaken_message(msg: &InMessage, error: &ts_bookkeeping::Error) -> StreamItem {
+	StreamItem::UnreadMessage { name: msg.get_command_name().into(), field: error.missing() }
+}
+
 /// Which protocol flavour to speak after UDP crypto completes.
 ///
 /// TeaSpeak needs an identity handshake (`handshakebegin` …) before `clientinit`.
@@ -386,12 +392,17 @@ pub enum StreamItem {
 	/// longer than this library takes (2 MiB): it has been thrown away. Only its name and the
 	/// field at fault are told, never its content, so the line can be written to a log. An answer
 	/// lost this way still ends its command where it has a number.
+	///
+	/// Also a message which was read and which the book did not take, because it is about a client
+	/// or a channel the book does not have: none of its [`BookEvents`](StreamItem::BookEvents)
+	/// come, though a part before the one at fault may have changed the book.
 	UnreadMessage {
 		/// The command name, e.g. `notifybanlist`. Empty for a message which is too long and whose
 		/// name could not be read.
 		name: String,
 		/// The field which could not be read, by its name in this library, e.g. `Ip`. None for a
-		/// message which is too long.
+		/// message which is too long. For one the book did not take, what the book does not have,
+		/// e.g. `Client`.
 		field: Option<&'static str>,
 	},
 	/// A refusal whose code this library does not know, told before what it ends: the
@@ -1945,7 +1956,8 @@ impl ConnectedConnection {
 			let (mut events, book_handled) = match book.handle_command(&msg) {
 				Ok(r) => r,
 				Err(error) => {
-					warn!(%error, "Failed to handle message");
+					debug!(%error, "Failed to handle message");
+					stream_items.push_back(Ok(untaken_message(&msg, &error)));
 					(Vec::new(), false)
 				}
 			};
