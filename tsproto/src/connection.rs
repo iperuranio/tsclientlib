@@ -95,6 +95,21 @@ pub enum StreamItem {
 	Error(Error),
 }
 
+impl StreamItem {
+	/// What it is, for a warning: the item itself holds what was received.
+	pub(crate) fn kind(&self) -> &'static str {
+		match self {
+			Self::Command(_) => "Command",
+			Self::Audio(_) => "Audio",
+			Self::C2SInit(_) => "C2SInit",
+			Self::S2CInit(_) => "S2CInit",
+			Self::AckPacket(_) => "AckPacket",
+			Self::NetworkStatsUpdated => "NetworkStatsUpdated",
+			Self::Error(_) => "Error",
+		}
+	}
+}
+
 type EventListener = Box<dyn for<'a> Fn(&'a Event<'a>) + Send>;
 
 /// Represents a currently alive connection.

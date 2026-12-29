@@ -178,7 +178,7 @@ impl InMessageTrait for In<#= msg.name #> {
 							return_code = Some(arg.value().get_str()?.into_owned());
 						}
 					<# } #>
-						s => warn!(command = "<#= msg.name #>", argument = ?str::from_utf8(s),
+						s => warn!(command = "<#= msg.name #>", argument = argument_name(s),
 							"Unknown argument"),
 					}
 				}

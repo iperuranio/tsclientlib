@@ -181,6 +181,9 @@ fn unread_entry_refusal(content: &[u8]) -> Option<Error> {
 	})
 }
 
+/// The name of a command as a warning may hold it: a server can send anything for one.
+fn command_name(name: &[u8]) -> String { server_words(&String::from_utf8_lossy(name)) }
+
 /// What can be said of a message which could not be read without repeating any of its content,
 /// which can hold addresses, names and passwords.
 fn unread_message(content: &[u8], error: &ts_bookkeeping::messages::ParseError) -> StreamItem {
@@ -881,7 +884,7 @@ impl Connection {
 			}
 
 			warn!(
-				command = %String::from_utf8_lossy(name),
+				command = %command_name(name),
 				"Expected handshakeidentityproof, dropping command"
 			);
 		}
@@ -929,13 +932,21 @@ impl Connection {
 				}
 				Ok(msg) => {
 					// TODO Save instead of drop
-					warn!(message = ?msg, "Expected initserver, dropping command");
+					warn!(command = msg.get_command_name(), "Expected initserver, dropping command");
+					debug!(?msg, "Expected initserver, dropping command");
 				}
 				Err(error) => {
 					if let Some(refusal) = unread_entry_refusal(cmd.data().packet().content()) {
 						return Err(refusal);
 					}
-					warn!(%error, "Expected initserver, failed to parse command");
+					let name = CommandParser::new(cmd.data().packet().content()).0;
+					let field = match &error {
+						Error::InitserverParse(error) => error.field(),
+						_ => None,
+					};
+					warn!(command = %command_name(name), ?field,
+						"Expected initserver, failed to parse command");
+					debug!(%error, "Expected initserver, failed to parse command");
 				}
 			}
 		}
@@ -1059,8 +1070,7 @@ impl Connection {
 									match arg.value().get_str() {
 										Ok(r) => self.options.away = Some(r.to_string().into()),
 										Err(error) => {
-											warn!(%error, message = ?arg.value(),
-												"Failed to parse sent away message");
+											warn!(%error, "Failed to parse sent away message");
 										}
 									}
 									has_away_message = true;
@@ -1533,7 +1543,7 @@ impl Connection {
 					}
 					Poll::Ready(Some(Ok(item))) => match item {
 						ProtoStreamItem::Error(tsproto::Error::CommandTooLong { name }) => {
-							warn!(command = %name, "Threw away a message which is too long");
+							debug!(command = %name, "Threw away a message which is too long");
 							let unread = StreamItem::UnreadMessage { name, field: None };
 							return Poll::Ready(Some(Ok(unread)));
 						}
@@ -1719,10 +1729,9 @@ impl ConnectedConnection {
 		}
 		if reported_port == 0 || reported_port == voice_peer.port() {
 			warn!(
-				reported_ip = ?reported_ip,
+				has_reported_ip = reported_ip.is_some(),
 				reported_port,
 				voice_port = voice_peer.port(),
-				%addr,
 				fallback_port,
 				"{} notify port missing/invalid; using fallback",
 				direction
@@ -1757,10 +1766,8 @@ impl ConnectedConnection {
 			}
 			Err(error) => {
 				let unread = unread_message(cmd.data().packet().content(), &error);
-				if let StreamItem::UnreadMessage { name, field } = &unread {
-					warn!(command = %name, ?field, "Failed to parse message");
-				}
-				// The error repeats the value at fault: only where the whole traffic is logged.
+				// The error repeats the value at fault: only where the whole traffic is logged. The
+				// item tells the rest.
 				debug!(%error, "Failed to parse message");
 				stream_items.push_back(Ok(unread));
 				// What it answers has ended all the same: without a word here whoever sent it
