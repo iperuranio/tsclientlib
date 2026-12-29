@@ -1,5 +1,7 @@
 use once_cell::sync::Lazy;
+use ts_bookkeeping::data::{Channel, Connection as Book};
 use ts_bookkeeping::messages::s2c::InMessage;
+use ts_bookkeeping::ChannelId;
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
 use crate::{unread_entry_refusal, unread_message, unread_refusals, Error, StreamItem, TsError};
@@ -14,13 +16,17 @@ fn parse_msg(msg: &str) -> InMessage {
 	InMessage::new(&header.header(), msg.as_bytes()).unwrap()
 }
 
+fn init_server(icon: &str) -> InMessage {
+	parse_msg(&format!(
+		r#"initserver virtualserver_name=TeamSpeak\s]I[\sServer virtualserver_welcomemessage=Welcome\sto\sTeamSpeak,\scheck\s[URL]www.teamspeak.com[\/URL]\sfor\slatest\sinformation virtualserver_platform=Linux virtualserver_version=3.11.0\s[Build:\s1578903157] virtualserver_maxclients=32 virtualserver_created=1571572631 virtualserver_codec_encryption_mode=2 virtualserver_hostmessage virtualserver_hostmessage_mode=0 virtualserver_default_server_group=8 virtualserver_default_channel_group=8 virtualserver_hostbanner_url virtualserver_hostbanner_gfx_url virtualserver_hostbanner_gfx_interval=0 virtualserver_priority_speaker_dimm_modificator=-18.0000 virtualserver_id=1 virtualserver_hostbutton_tooltip virtualserver_hostbutton_url virtualserver_hostbutton_gfx_url virtualserver_name_phonetic virtualserver_ip=0.0.0.0,\s:: virtualserver_ask_for_privilegekey=0 virtualserver_hostbanner_mode=0 virtualserver_channel_temp_delete_delay_default=0 virtualserver_nickname client_nickname=TeamSpeakUser client_version=3.?.?\s[Build:\s5680278000] client_platform=Windows client_input_muted=0 client_output_muted=0 client_outputonly_muted=0 client_input_hardware=1 client_output_hardware=1 client_default_channel client_default_channel_password client_server_password client_meta_data client_version_sign=DX5NIYLvfJEUjuIbCidnoeozxIDRRkpq3I9vVMBmE9L2qnekOoBzSenkzsg2lC9CMv8K5hkEzhr2TYUYSwUXCg== client_security_hash client_key_offset=354 client_away=0 client_away_message client_nickname_phonetic client_default_token client_badges client_myteamspeak_id client_integrations client_active_integrations_info client_myteamspeak_avatar client_signed_badges acn=TeamSpeakUser aclid=2 pv=7 client_talk_power=75 client_needed_serverquery_view_power=75 virtualserver_icon_id={}"#,
+		icon
+	))
+}
+
 fn test_iconid(input: &str, expected: u32) {
 	create_logger();
 
-	let msg = parse_msg(&format!(
-		r#"initserver virtualserver_name=TeamSpeak\s]I[\sServer virtualserver_welcomemessage=Welcome\sto\sTeamSpeak,\scheck\s[URL]www.teamspeak.com[\/URL]\sfor\slatest\sinformation virtualserver_platform=Linux virtualserver_version=3.11.0\s[Build:\s1578903157] virtualserver_maxclients=32 virtualserver_created=1571572631 virtualserver_codec_encryption_mode=2 virtualserver_hostmessage virtualserver_hostmessage_mode=0 virtualserver_default_server_group=8 virtualserver_default_channel_group=8 virtualserver_hostbanner_url virtualserver_hostbanner_gfx_url virtualserver_hostbanner_gfx_interval=0 virtualserver_priority_speaker_dimm_modificator=-18.0000 virtualserver_id=1 virtualserver_hostbutton_tooltip virtualserver_hostbutton_url virtualserver_hostbutton_gfx_url virtualserver_name_phonetic virtualserver_ip=0.0.0.0,\s:: virtualserver_ask_for_privilegekey=0 virtualserver_hostbanner_mode=0 virtualserver_channel_temp_delete_delay_default=0 virtualserver_nickname client_nickname=TeamSpeakUser client_version=3.?.?\s[Build:\s5680278000] client_platform=Windows client_input_muted=0 client_output_muted=0 client_outputonly_muted=0 client_input_hardware=1 client_output_hardware=1 client_default_channel client_default_channel_password client_server_password client_meta_data client_version_sign=DX5NIYLvfJEUjuIbCidnoeozxIDRRkpq3I9vVMBmE9L2qnekOoBzSenkzsg2lC9CMv8K5hkEzhr2TYUYSwUXCg== client_security_hash client_key_offset=354 client_away=0 client_away_message client_nickname_phonetic client_default_token client_badges client_myteamspeak_id client_integrations client_active_integrations_info client_myteamspeak_avatar client_signed_badges acn=TeamSpeakUser aclid=2 pv=7 client_talk_power=75 client_needed_serverquery_view_power=75 virtualserver_icon_id={}"#,
-		input
-	));
+	let msg = init_server(input);
 	if let InMessage::InitServer(list) = msg {
 		let cmd = list.iter().next().unwrap();
 		assert_eq!(cmd.icon, ts_bookkeeping::IconId(expected));
@@ -363,4 +369,76 @@ fn a_refused_transfer_names_its_permission() {
 		),
 		(TsError::FileAlreadyExists, None)
 	);
+}
+
+/// What a server told of itself, and then `lines`.
+fn book_after(lines: &[String]) -> Book {
+	let InMessage::InitServer(init) = init_server("0") else { unreachable!() };
+	let key = tsproto_types::crypto::EccKeyPrivP256::create().to_pub();
+	let mut book = Book::new(key, &init, None);
+	for line in lines {
+		book.handle_command(&parse_msg(line)).unwrap_or_else(|e| panic!("{line}: {e}"));
+	}
+	book
+}
+
+/// The address and mode of the banner of a channel, and its storage quota.
+fn banner_and_quota(channel: &Channel) -> (Option<&str>, Option<&str>, Option<u32>) {
+	(channel.banner_gfx_url.as_deref(), channel.banner_mode.as_deref(), channel.storage_quota)
+}
+
+/// The three as a server writes them.
+const SHOWN: &str =
+	r"channel_banner_gfx_url=https:\/\/example.com\/a.png channel_banner_mode=2 channel_storage_quota=7";
+
+const LISTED: &str = "channel_topic channel_codec=4 channel_codec_quality=6 channel_maxclients=-1 channel_maxfamilyclients=-1 channel_order=0 channel_flag_permanent=1 channel_flag_semi_permanent=0 channel_flag_default=0 channel_flag_password=0 channel_codec_latency_factor=1 channel_codec_is_unencrypted=1 channel_delete_delay=0 channel_flag_maxclients_unlimited=1 channel_flag_maxfamilyclients_unlimited=0 channel_flag_maxfamilyclients_inherited=1 channel_needed_talk_power=0 channel_forced_silence=0 channel_name_phonetic channel_icon_id=0";
+
+const CREATED: &str = "notifychannelcreated cid=2 cpid=0 invokerid=0 invokername=Server channel_order=0 channel_name=made channel_flag_permanent=1";
+
+/// The banner of a channel and its storage quota are told when it is listed, made or shown, and
+/// follow every edit. They were kept from the list alone, or not at all.
+#[test]
+fn the_banner_and_the_quota_of_a_channel_are_kept_and_follow_an_edit() {
+	let told = (Some("https://example.com/a.png"), Some("2"), Some(7));
+	for first in [
+		format!("channellist cid=2 cpid=0 channel_name=listed {LISTED} {SHOWN}"),
+		format!("{CREATED} {SHOWN}"),
+		format!("notifychannelshow cid=2 cpid=0 channel_name=shown {SHOWN}"),
+	] {
+		let mut book = book_after(&[first]);
+		assert_eq!(banner_and_quota(&book.channels[&ChannelId(2)]), told);
+		// What an edit does not name stays, and an address taken away is told as an empty one.
+		for (edit, after) in [
+			("channel_name=renamed", told),
+			("channel_banner_gfx_url", (Some(""), Some("2"), Some(7))),
+			("channel_banner_mode=0", (Some(""), Some("0"), Some(7))),
+			("channel_storage_quota=4294967295", (Some(""), Some("0"), Some(u32::MAX))),
+		] {
+			let edit = format!("notifychanneledited cid=2 reasonid=10 {edit}");
+			book.handle_command(&parse_msg(&edit)).unwrap();
+			assert_eq!(banner_and_quota(&book.channels[&ChannelId(2)]), after, "{edit}");
+		}
+	}
+}
+
+/// A server which tells none of the three leaves them not told, and no other value stands for it.
+#[test]
+fn a_channel_of_a_server_which_tells_no_banner_and_no_quota_has_none() {
+	let mut book = book_after(&[CREATED.into()]);
+	assert_eq!(banner_and_quota(&book.channels[&ChannelId(2)]), (None, None, None));
+	book.handle_command(&parse_msg("notifychanneledited cid=2 reasonid=10 channel_name=b")).unwrap();
+	assert_eq!(banner_and_quota(&book.channels[&ChannelId(2)]), (None, None, None));
+}
+
+/// A quota which makes no sense is left out, and the rest of the message is read.
+#[test]
+fn a_quota_with_no_sense_does_not_throw_away_the_edit() {
+	for quota in ["", "=", "=-1", "=many", "=18446744073709551615"] {
+		let edit = format!(
+			"notifychanneledited cid=2 reasonid=10 channel_name=renamed channel_storage_quota{quota}"
+		);
+		let book = book_after(&[format!("{CREATED} {SHOWN}"), edit]);
+		let channel = &book.channels[&ChannelId(2)];
+		assert_eq!((channel.name.as_str(), channel.storage_quota), ("renamed", Some(7)), "{quota}");
+	}
 }

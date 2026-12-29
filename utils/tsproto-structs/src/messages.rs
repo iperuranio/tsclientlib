@@ -40,8 +40,24 @@ const PER_ROW: &[(&str, &str, &str)] = &[
 	("ClientDbFind", "client_totalconnections", "client_totalconnections?"),
 ];
 
+/// Fields which are read as another type than declared: `(map, declared, read as)`.
+const RETYPED: &[(&str, &str, &str)] = &[
+	// It stands beside the name of the room and all the rest of it: a number which makes no sense
+	// is left out, and the room or the edit is read without it.
+	("channel_storage_quota", "u32", "LenientU32"),
+];
+
 /// Attributes which a message has and the declarations do not say: `(message, attribute)`.
 const ADDED: &[(&str, &str)] = &[
+	// The banner of a room, and the MiB of files it may hold (TeamSpeak 6). A list of channels
+	// tells them, and so does what a server says of a channel made or changed later.
+	("ChannelCreated", "channel_banner_gfx_url?"),
+	("ChannelCreated", "channel_banner_mode?"),
+	("ChannelShow", "channel_banner_gfx_url?"),
+	("ChannelShow", "channel_banner_mode?"),
+	("ChannelEdited", "channel_banner_gfx_url?"),
+	("ChannelEdited", "channel_banner_mode?"),
+	("ChannelEdited", "channel_storage_quota?"),
 	// A file transfer refused for lack of a permission names it, as a refused command does.
 	("FiletransferStatus", "failed_permid?"),
 ];
@@ -73,6 +89,14 @@ impl MessageDeclarations {
 			});
 		}
 		// A correction which finds nothing to correct is a mistake, not something to pass over.
+		for &(map, declared, read_as) in RETYPED {
+			let field = self
+				.fields
+				.iter_mut()
+				.find(|f| f.map == map && f.type_s == declared)
+				.unwrap_or_else(|| panic!("Cannot find field {} of type {}", map, declared));
+			field.type_s = read_as.into();
+		}
 		for &(message, declared, read_as) in PER_ROW {
 			let msg = self.message_mut(message);
 			let attribute = msg
