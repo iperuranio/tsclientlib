@@ -17,7 +17,7 @@ use tsproto_packets::packets::InAudioBuf;
 use tsproto_packets::packets::OutCommand;
 
 use crate::{
-	events, AudioEvent, DisconnectOptions, Error, InMessage, Result, StreamItem,
+	events, AudioEvent, DisconnectOptions, Error, InMessage, MessageHandle, Result, StreamItem,
 	TemporaryDisconnectReason,
 };
 
@@ -65,6 +65,13 @@ pub enum SyncStreamItem {
 		name: String,
 		/// The full command line as received, still TS-escaped.
 		content: String,
+	},
+	/// A refusal whose code this library does not know. See
+	/// [`StreamItem::UnknownError`](super::StreamItem::UnknownError).
+	UnknownError {
+		handle: Option<MessageHandle>,
+		code: u32,
+		message: String,
 	},
 	/// A message which could not be read. See
 	/// [`StreamItem::UnreadMessage`](super::StreamItem::UnreadMessage).
@@ -252,6 +259,9 @@ impl Stream for SyncConnection {
 						StreamItem::MessageEvent(i) => SyncStreamItem::MessageEvent(i),
 						StreamItem::UnknownCommand { name, content } => {
 							SyncStreamItem::UnknownCommand { name, content }
+						}
+						StreamItem::UnknownError { handle, code, message } => {
+							SyncStreamItem::UnknownError { handle, code, message }
 						}
 						StreamItem::UnreadMessage { name, field } => {
 							SyncStreamItem::UnreadMessage { name, field }

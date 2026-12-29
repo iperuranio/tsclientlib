@@ -2,7 +2,7 @@ use once_cell::sync::Lazy;
 use ts_bookkeeping::messages::s2c::InMessage;
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
-use crate::{unread_answers, unread_message, CommandError, MessageHandle, StreamItem, TsError};
+use crate::{unread_entry_refusal, unread_message, unread_refusals, Error, StreamItem, TsError};
 
 static TRACING: Lazy<()> = Lazy::new(|| tracing_subscriber::fmt().with_test_writer().init());
 
@@ -38,38 +38,112 @@ fn negative_iconid() { test_iconid("-96136942", 4198830354); }
 #[test]
 fn big_iconid() { test_iconid("18446744073225738240", 3811153920); }
 
-/// The answers of a line which cannot be read as a message.
-fn answers_of_unread(line: &str) -> Vec<(MessageHandle, Result<(), CommandError>)> {
+/// What a line which cannot be read as a message still tells, one line a item.
+fn told_of_unread(line: &str) -> Vec<String> {
 	let header = OutPacket::new_with_dir(Direction::S2C, Flags::empty(), PacketType::Command);
 	let read = InMessage::new(&header.header(), line.as_bytes());
 	assert!(read.is_err(), "{line} is read as a message");
-	unread_answers(line.as_bytes())
+	unread_refusals(line.as_bytes())
+		.into_iter()
+		.map(|item| match item {
+			StreamItem::UnknownError { handle, code, message } => {
+				format!("unknown {:?} {code} {message:?}", handle.map(|h| h.0))
+			}
+			StreamItem::MessageResult(handle, Ok(())) => format!("{} taken", handle.0),
+			StreamItem::MessageResult(handle, Err(e)) => format!(
+				"{} refused {:?} {:?}",
+				handle.0,
+				e.error,
+				e.missing_permission.map(|p| p.0)
+			),
+			StreamItem::FiletransferFailed(handle, Error::CommandError(e)) => format!(
+				"transfer {} refused {:?} {:?}",
+				handle.0,
+				e.error,
+				e.missing_permission.map(|p| p.0)
+			),
+			other => panic!("{other:?}"),
+		})
+		.collect()
 }
 
-/// An error this library does not know still ends the command it answers.
+/// A code this library does not know ends its command, and its number and words are told.
 #[test]
-fn an_error_not_read_ends_its_command() {
-	let refused = |handle| {
-		let error = CommandError { error: TsError::Undefined, missing_permission: None };
-		(MessageHandle(handle), Err(error))
-	};
+fn an_unknown_error_ends_its_command_and_is_told() {
+	assert_eq!(told_of_unread(r"error id=65535 msg=something\snew return_code=12"), [
+		r#"unknown Some(12) 65535 "something new""#,
+		"12 refused Undefined None"
+	]);
 	assert_eq!(
-		answers_of_unread(r"error id=65535 msg=something\snew return_code=12"),
-		[refused(12)]
+		told_of_unread("error id=65535 msg=new failed_permid=7 return_code=3|id=65534 msg=odd return_code=4"),
+		[
+			r#"unknown Some(3) 65535 "new""#,
+			"3 refused Undefined Some(7)",
+			r#"unknown Some(4) 65534 "odd""#,
+			"4 refused Undefined None"
+		]
 	);
-	assert_eq!(
-		answers_of_unread("error id=65535 msg=new return_code=3|id=65535 msg=new return_code=4"),
-		[refused(3), refused(4)]
-	);
+	// Without the number of a command it is nobody's, and told all the same.
+	let nobodys = [r#"unknown None 65535 "new""#];
+	assert_eq!(told_of_unread("error id=65535 msg=new"), nobodys);
+	assert_eq!(told_of_unread("error id=65535 msg=new return_code=mine"), nobodys);
+	assert_eq!(told_of_unread("notifychannelmoved return_code=6"), Vec::<String>::new());
+}
+
+/// A line which cannot be read for something else keeps the error it names.
+#[test]
+fn a_known_error_in_a_line_not_read_keeps_its_name() {
 	// Taken, with something else in the line which cannot be read.
+	assert_eq!(told_of_unread("error id=0 msg=ok failed_permid=many return_code=5"), ["5 taken"]);
+	assert_eq!(told_of_unread("error id=524 msg=flood failed_permid=many return_code=5"), [
+		"5 refused ClientIsFlooding None"
+	]);
+}
+
+/// Only code 0 says that a command was taken: a part with no code, or with one which is not a
+/// number, refuses it, and there is no number to tell.
+#[test]
+fn an_error_without_a_code_refuses_its_command() {
+	assert_eq!(told_of_unread("error msg=ok return_code=5"), ["5 refused Undefined None"]);
+	assert_eq!(told_of_unread("error id=many return_code=5"), ["5 refused Undefined None"]);
+	assert_eq!(told_of_unread("error return_code=5|id=0 msg=ok return_code=6"), [
+		"5 refused Undefined None",
+		"6 taken"
+	]);
+}
+
+/// The server's words are cut, and hold no control character and no turn of the text.
+#[test]
+fn the_words_of_an_unknown_error_are_made_fit_for_a_log() {
+	let line = format!(r"error id=65535 msg=a\nb\tc\s{} extra_msg=more", "\u{202e}x".repeat(300));
+	let told = told_of_unread(&line);
+	let words = format!("abc {}", "x".repeat(196));
+	assert_eq!(told, [format!("unknown None 65535 {words:?}")]);
+}
+
+/// A file transfer refused with a code not known ends, or whoever asked for it waits for ever.
+#[test]
+fn a_transfer_refused_with_an_unknown_code_ends() {
 	assert_eq!(
-		answers_of_unread("error id=0 msg=ok failed_permid=many return_code=5"),
-		[(MessageHandle(5), Ok(()))]
+		told_of_unread(r"notifystatusfiletransfer clientftfid=21 status=65535 msg=no\sroom size=0"),
+		[r#"unknown None 65535 "no room""#, "transfer 21 refused Undefined None"]
 	);
-	// Nobody's: without the number of a command, or not one.
-	assert_eq!(answers_of_unread("error id=65535 msg=new"), []);
-	assert_eq!(answers_of_unread("error id=65535 msg=new return_code=mine"), []);
-	assert_eq!(answers_of_unread("notifychannelmoved return_code=6"), []);
+}
+
+/// A connection refused with a code not known is refused, not left to run out of time.
+#[test]
+fn an_unknown_error_at_the_entry_refuses_the_connection() {
+	let entry = |line: &str| unread_entry_refusal(line.as_bytes());
+	match entry(r"error id=65535 msg=not\stoday") {
+		Some(Error::ConnectUnknown { code: 65535, message }) => assert_eq!(message, "not today"),
+		other => panic!("{other:?}"),
+	}
+	assert!(matches!(
+		entry("error id=524 msg=flood failed_permid=many"),
+		Some(Error::ConnectTs(TsError::ClientIsFlooding))
+	));
+	assert!(entry("error id=0 msg=ok failed_permid=many").is_none());
+	assert!(entry("notifychannelmoved id=65535").is_none());
 }
 
 /// What a message reads as, or the reason it does not.
