@@ -63,6 +63,8 @@ pub use tsproto::resend::{ConnectionStats, PacketStat};
 pub use tsproto::Identity;
 pub use tsproto_types::errors::Error as TsError;
 
+use num_traits::FromPrimitive as _;
+
 /// Wait this time for initserver, in seconds.
 const INITSERVER_TIMEOUT: u64 = 5;
 /// Wait this time for TeaSpeak `handshakeidentityproof`, in seconds.
@@ -70,37 +72,113 @@ const HANDSHAKE_TIMEOUT: u64 = 20;
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// The answers held by an `error` line which cannot be read as a message, for example because this
-/// library does not know its error: each `return_code` in it still says which command ended. One
-/// which was not taken is refused with [`TsError::Undefined`]. Any other command holds none.
-fn unread_answers(
-	content: &[u8],
-) -> Vec<(MessageHandle, std::result::Result<(), CommandError>)> {
-	let (name, args) = CommandParser::new(content);
-	if name != b"error" {
-		return Vec::new();
-	}
-	let mut answers = Vec::new();
-	let mut handle = None;
-	let mut taken = false;
-	for item in args.chain(std::iter::once(CommandItem::NextCommand)) {
-		match item {
-			CommandItem::Argument(arg) if arg.name() == b"return_code" => {
-				handle = arg.value().get_str().ok().and_then(|c| c.parse().ok());
-			}
-			CommandItem::Argument(arg) if arg.name() == b"id" => {
-				taken = arg.value().get_raw() == b"0";
-			}
-			CommandItem::Argument(_) => {}
-			CommandItem::NextCommand => {
-				let refused = CommandError { error: TsError::Undefined, missing_permission: None };
-				let res = if taken { Ok(()) } else { Err(refused) };
-				answers.extend(handle.take().map(|h| (MessageHandle(h), res)));
-				taken = false;
-			}
+/// The longest text of a server's which is handed on from a refusal that could not be read.
+const WORDS_MAX: usize = 200;
+
+/// One part of a refusal which could not be read as a message.
+#[derive(Default)]
+struct UnreadRefusal {
+	handle: Option<u16>,
+	transfer: Option<u16>,
+	code: Option<u32>,
+	permission: Option<u32>,
+	words: String,
+}
+
+impl UnreadRefusal {
+	/// The code, when it is one this library does not know.
+	fn unknown(&self) -> Option<u32> { self.code.filter(|c| TsError::from_u32(*c).is_none()) }
+
+	fn error(&self) -> CommandError {
+		CommandError {
+			error: self.code.and_then(TsError::from_u32).unwrap_or(TsError::Undefined),
+			missing_permission: self.permission.map(tsproto_types::Permission),
 		}
 	}
-	answers
+}
+
+/// What a server says, made fit for a log: no control characters, none which turn the direction of
+/// a text, and not more than [`WORDS_MAX`] characters.
+fn server_words(said: &str) -> String {
+	said.chars()
+		.filter(|c| {
+			!c.is_control()
+				&& !matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+		})
+		.take(WORDS_MAX)
+		.collect()
+}
+
+/// The parts of an `error` line or of a `notifystatusfiletransfer`, the two lines which refuse
+/// something. Any other command holds none.
+fn unread_refusal_parts(content: &[u8]) -> Vec<UnreadRefusal> {
+	let (name, args) = CommandParser::new(content);
+	let (code_name, is_transfer) = match name {
+		b"error" => (&b"id"[..], false),
+		b"notifystatusfiletransfer" => (&b"status"[..], true),
+		_ => return Vec::new(),
+	};
+	let mut parts = Vec::new();
+	let mut part = UnreadRefusal::default();
+	for item in args.chain(std::iter::once(CommandItem::NextCommand)) {
+		match item {
+			CommandItem::Argument(arg) => {
+				let Ok(value) = arg.value().get_str() else { continue };
+				match arg.name() {
+					n if n == code_name => part.code = value.parse().ok(),
+					b"return_code" if !is_transfer => part.handle = value.parse().ok(),
+					b"clientftfid" if is_transfer => part.transfer = value.parse().ok(),
+					b"failed_permid" => part.permission = value.parse().ok(),
+					b"msg" | b"extra_msg" => {
+						let space = if part.words.is_empty() { "" } else { " " };
+						part.words = server_words(&format!("{}{}{}", part.words, space, value));
+					}
+					_ => {}
+				}
+			}
+			CommandItem::NextCommand => parts.push(std::mem::take(&mut part)),
+		}
+	}
+	parts
+}
+
+/// What a refusal which cannot be read as a message still tells, for example because this library
+/// does not know its error: the command or the file transfer it answers has ended all the same,
+/// and the server's number and words are handed on. Only a part with code 0 refuses nothing: its
+/// command was taken. One without a code, or with a code which is not a number, is a refusal with
+/// [`TsError::Undefined`], since nothing in it says that its command was taken.
+fn unread_refusals(content: &[u8]) -> Vec<StreamItem> {
+	let mut items = Vec::new();
+	for part in unread_refusal_parts(content) {
+		let handle = part.handle.map(MessageHandle);
+		if let Some(code) = part.unknown() {
+			let message = part.words.clone();
+			items.push(StreamItem::UnknownError { handle, code, message });
+		}
+		let taken = part.code == Some(0);
+		if let Some(handle) = handle {
+			let result = if taken { Ok(()) } else { Err(part.error()) };
+			items.push(StreamItem::MessageResult(handle, result));
+		}
+		if let Some(transfer) = part.transfer.filter(|_| !taken) {
+			let transfer = FiletransferHandle(transfer);
+			items.push(StreamItem::FiletransferFailed(transfer, part.error().into()));
+		}
+	}
+	items
+}
+
+/// The refusal of the connection itself, when the server's `error` line cannot be read.
+fn unread_entry_refusal(content: &[u8]) -> Option<Error> {
+	let (name, _) = CommandParser::new(content);
+	if name != b"error" {
+		return None;
+	}
+	let part = unread_refusal_parts(content).into_iter().find(|p| p.code.is_some_and(|c| c != 0))?;
+	Some(match part.unknown() {
+		Some(code) => Error::ConnectUnknown { code, message: part.words },
+		None => Error::ConnectTs(part.error().error),
+	})
 }
 
 /// What can be said of a message which could not be read without repeating any of its content,
@@ -158,6 +236,10 @@ pub enum Error {
 	ConnectionGone,
 	#[error("Server refused connection: {0}")]
 	ConnectTs(#[source] tsproto_types::errors::Error),
+	/// The server refused the connection with a code this library does not know. The words are the
+	/// server's own, cut and without control characters: they are not part of the text of the error.
+	#[error("Server refused connection: error {code}")]
+	ConnectUnknown { code: u32, message: String },
 	#[error("File transfer failed: {0}")]
 	FiletransferIo(#[source] std::io::Error),
 	#[error("Failed to create identity: {0}")]
@@ -308,6 +390,17 @@ pub enum StreamItem {
 		/// The field which could not be read, by its name in this library, e.g. `Ip`. None for a
 		/// message which is too long.
 		field: Option<&'static str>,
+	},
+	/// A refusal whose code this library does not know, told before what it ends: the
+	/// [`MessageResult`](StreamItem::MessageResult) of `handle`, refused with
+	/// [`TsError::Undefined`], or the [`FiletransferFailed`](StreamItem::FiletransferFailed) of a
+	/// file transfer. Without a handle it names no command.
+	UnknownError {
+		handle: Option<MessageHandle>,
+		/// The server's number for the error.
+		code: u32,
+		/// The server's own words, cut and without control characters. Empty if it says none.
+		message: String,
 	},
 	/// Received an audio packet.
 	///
@@ -571,7 +664,9 @@ impl Connection {
 			}
 			match Self::connect_to(&options, addr).await {
 				Ok(res) => return Ok(res),
-				Err(e @ Error::IdentityLevel(_)) | Err(e @ Error::ConnectTs(_)) => {
+				Err(e @ Error::IdentityLevel(_))
+				| Err(e @ Error::ConnectTs(_))
+				| Err(e @ Error::ConnectUnknown { .. }) => {
 					// Either increase identity level or the server refused us
 					return Err(e);
 				}
@@ -837,6 +932,9 @@ impl Connection {
 					warn!(message = ?msg, "Expected initserver, dropping command");
 				}
 				Err(error) => {
+					if let Some(refusal) = unread_entry_refusal(cmd.data().packet().content()) {
+						return Err(refusal);
+					}
 					warn!(%error, "Expected initserver, failed to parse command");
 				}
 			}
@@ -1665,11 +1763,11 @@ impl ConnectedConnection {
 				// The error repeats the value at fault: only where the whole traffic is logged.
 				debug!(%error, "Failed to parse message");
 				stream_items.push_back(Ok(unread));
-				// The command it answers has ended all the same: without a word here whoever sent
-				// it would wait for ever.
-				for (handle, res) in unread_answers(cmd.data().packet().content()) {
-					stream_items.push_back(Ok(StreamItem::MessageResult(handle, res)));
-				}
+				// What it answers has ended all the same: without a word here whoever sent it
+				// would wait for ever.
+				stream_items.extend(
+					unread_refusals(cmd.data().packet().content()).into_iter().map(Ok),
+				);
 				return None;
 			}
 		};
