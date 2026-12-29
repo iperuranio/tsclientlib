@@ -7,7 +7,18 @@ use crate::*;
 pub const DATA_STR: &str =
 	include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/declarations/Book.toml"));
 
-pub static DATA: Lazy<BookDeclarations> = Lazy::new(|| toml::from_str(DATA_STR).unwrap());
+pub static DATA: Lazy<BookDeclarations> = Lazy::new(|| {
+	let mut data: BookDeclarations = toml::from_str(DATA_STR).unwrap();
+	data.correct();
+	data
+});
+
+/// Properties which the declarations do not have, written here over them as in `messages.rs`:
+/// `(struct, property, type, doc)`. Each one is optional: a server may not tell it.
+const ADDED: &[(&str, &str, &str, &str)] = &[
+	("Channel", "BannerGfxUrl", "str", "The address of the banner, empty for a channel without one"),
+	("Channel", "BannerMode", "str", "How the banner fills its place, the number a server tells"),
+];
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +28,30 @@ pub struct BookDeclarations {
 }
 
 impl BookDeclarations {
+	fn correct(&mut self) {
+		for &(name, property, type_s, doc) in ADDED {
+			let to = self
+				.structs
+				.iter_mut()
+				.find(|s| s.name == name)
+				.unwrap_or_else(|| panic!("Cannot find struct {}", name));
+			assert!(
+				!to.properties.iter().any(|p| p.name == property),
+				"{} has a property {} already",
+				name,
+				property
+			);
+			to.properties.push(Property {
+				name: property.into(),
+				type_s: type_s.into(),
+				doc: Some(doc.into()),
+				opt: true,
+				modifier: None,
+				key: None,
+			});
+		}
+	}
+
 	pub fn get_struct(&self, name: &str) -> &Struct {
 		if let Some(s) = self.structs.iter().find(|s| s.name == name) {
 			s

@@ -186,6 +186,8 @@ impl FromStr for InnerRustType {
 	fn from_str(s: &str) -> Result<Self> {
 		if s == "DateTime" || s == "FileDateTime" {
 			Ok(Self::Primitive("OffsetDateTime".into()))
+		} else if s == "LenientU32" {
+			Ok(Self::Primitive("u32".into()))
 		} else if s.starts_with("Duration") {
 			Ok(Self::Primitive("Duration".into()))
 		} else if s == "PermissionId" {
