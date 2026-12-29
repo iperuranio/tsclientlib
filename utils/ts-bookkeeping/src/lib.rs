@@ -49,6 +49,16 @@ pub enum Error {
 	InvalidConnectionIp(#[source] std::net::AddrParseError),
 }
 
+impl Error {
+	/// What the message was about that the book did not have, when that is why it was not taken.
+	pub fn missing(&self) -> Option<&'static str> {
+		match self {
+			Self::NotFound(what, _) | Self::RemoveNotFound(what) => Some(what),
+			_ => None,
+		}
+	}
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ServerAddress {
 	SocketAddr(SocketAddr),
