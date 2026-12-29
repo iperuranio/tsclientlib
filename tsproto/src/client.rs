@@ -114,7 +114,7 @@ impl Client {
 				StreamItem::AckPacket(_) => None,
 				StreamItem::NetworkStatsUpdated => None,
 				i => {
-					warn!(parent: &con.span, got = ?i, "Unexpected packet, wanted S2CInit");
+					warn!(parent: &con.span, got = i.kind(), "Unexpected packet, wanted S2CInit");
 					None
 				}
 			})
@@ -141,7 +141,7 @@ impl Client {
 				StreamItem::AckPacket(_) => None,
 				StreamItem::NetworkStatsUpdated => None,
 				i => {
-					warn!(parent: &con.span, got = ?i, "Unexpected packet, wanted Command");
+					warn!(parent: &con.span, got = i.kind(), "Unexpected packet, wanted Command");
 					None
 				}
 			})
@@ -178,7 +178,7 @@ impl Client {
 				}
 				StreamItem::NetworkStatsUpdated => None,
 				i => {
-					warn!(parent: &con.span, got = ?i, "Unexpected packet, wanted Ack");
+					warn!(parent: &con.span, got = i.kind(), "Unexpected packet, wanted Ack");
 					None
 				}
 			})
@@ -218,7 +218,7 @@ impl Client {
 				}
 				StreamItem::NetworkStatsUpdated => None,
 				i => {
-					warn!(parent: &con.span, got = ?i, "Unexpected packet, wanted Ack");
+					warn!(parent: &con.span, got = i.kind(), "Unexpected packet, wanted Ack");
 					None
 				}
 			})

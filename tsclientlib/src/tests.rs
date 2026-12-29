@@ -442,3 +442,48 @@ fn a_quota_with_no_sense_does_not_throw_away_the_edit() {
 		assert_eq!((channel.name.as_str(), channel.storage_quota), ("renamed", Some(7)), "{quota}");
 	}
 }
+
+/// What is logged while `run` does its work.
+fn logged(run: impl FnOnce()) -> String {
+	use std::sync::{Arc, Mutex};
+	#[derive(Clone, Default)]
+	struct Kept(Arc<Mutex<Vec<u8>>>);
+	impl std::io::Write for Kept {
+		fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+			self.0.lock().unwrap().extend_from_slice(data);
+			Ok(data.len())
+		}
+		fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+	}
+	let kept = Kept::default();
+	let writer = kept.clone();
+	let log = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone());
+	tracing::subscriber::with_default(log.finish(), run);
+	let kept = kept.0.lock().unwrap();
+	String::from_utf8_lossy(&kept).into_owned()
+}
+
+/// An argument which is not declared is warned of by its name, and a piece of a text which stands
+/// where a name does is not repeated.
+#[test]
+fn a_warning_of_an_argument_holds_no_content() {
+	let log = logged(|| {
+		parse_msg("notifychanneledited cid=2 reasonid=10 channel_new_field=hidden");
+		parse_msg("notifychanneledited cid=2 reasonid=10 channel_topic=meet Someone at 192.0.2.7");
+		parse_msg("notifychanneledited cid=2 reasonid=10 channel_storage_quota=hidden");
+	});
+	assert!(log.contains("channel_new_field"), "{log}");
+	assert!(log.contains("not a name"), "{log}");
+	assert!(log.contains("Left out an argument"), "{log}");
+	for held in ["hidden", "Someone", "192.0.2.7"] {
+		assert!(!log.contains(held), "{held}: {log}");
+	}
+}
+
+/// The name of a command a server made up is cut, and cleared as its other words are.
+#[test]
+fn the_name_of_a_command_is_made_fit_for_a_log() {
+	assert_eq!(crate::command_name(b"notifyx"), "notifyx");
+	assert_eq!(crate::command_name("a\n\u{202e}b".as_bytes()), "ab");
+	assert_eq!(crate::command_name(&[b'a'; 5000]).len(), 200);
+}

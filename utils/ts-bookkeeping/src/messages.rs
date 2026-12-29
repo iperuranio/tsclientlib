@@ -72,6 +72,17 @@ fn file_date(value: &str) -> Option<OffsetDateTime> {
 	OffsetDateTime::from_unix_timestamp_nanos(i128::from(value) * nanoseconds_each).ok()
 }
 
+/// The name of an argument as a warning may hold it. In a line which is not escaped as it should
+/// be, a piece of a value stands where a name does: what does not look like a name is not repeated.
+fn argument_name(name: &[u8]) -> &str {
+	let fit = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_';
+	match std::str::from_utf8(name) {
+		Ok(name) if name.len() <= 64 && name.contains('_') && name.bytes().all(|c| fit(&c)) => name,
+		Ok(name) if name.is_empty() => "without a name",
+		_ => "not a name",
+	}
+}
+
 impl ParseError {
 	/// The field which could not be read, when the error is about one. Never its value.
 	pub fn field(&self) -> Option<&'static str> {

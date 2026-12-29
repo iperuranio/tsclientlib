@@ -323,7 +323,9 @@ fn create_resolver() -> Result<TokioResolver> {
 			(config, options)
 		}
 		Err(error) => {
-			warn!(%error, "Failed to use system dns resolver config");
+			warn!("Failed to use system dns resolver config");
+			// The error can repeat what the configuration holds.
+			debug!(%error, "Failed to use system dns resolver config");
 			// Fallback
 			(ResolverConfig::udp_and_tcp(&CLOUDFLARE), ResolverOpts::default())
 		}
