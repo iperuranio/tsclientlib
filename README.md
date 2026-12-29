@@ -25,6 +25,10 @@ It is not a new library: names, API and examples are the original ones, describe
 | A message which cannot be read is reported | It was thrown away with a warning which repeated the value at fault, and the application saw nothing: a list which never came looked like an empty one. A new `StreamItem::UnreadMessage` carries the name of the command and the field, never the content | [`d446cfd`](https://github.com/iperuranio/tsclientlib/commit/d446cfd) |
 | A long list no longer ends the connection | A command of more than 40 kB in fragments, such as a list of a few hundred bans, ended the connection. Up to 2 MiB is read now, and a longer one is thrown away and told as `StreamItem::UnreadMessage` | [`826fffe`](https://github.com/iperuranio/tsclientlib/commit/826fffe) |
 | A file transfer can be stopped on the server | `ftstop` wants the number the server gives to a transfer, and it was thrown away. `FileDownloadResult` and `FileUploadResult` carry it now, and a transfer refused for lack of a permission says which one | [`71888e2`](https://github.com/iperuranio/tsclientlib/commit/71888e2) |
+| A refusal with an unknown code says what it was | The server's number and words were lost, and what it refused never ended: a file transfer waited for ever, a connection ran into its timeout. Both end at once now, and `StreamItem::UnknownError` carries the number and the words | [`72b1283`](https://github.com/iperuranio/tsclientlib/commit/72b1283) |
+| The banner and the storage quota of a channel stay up to date | The banner was read and kept nowhere, and an edit of the quota was thrown away. The channel has both now, and they follow every edit | [`ca2f11f`](https://github.com/iperuranio/tsclientlib/commit/ca2f11f) |
+| Warnings hold no content of a message | Some repeated a whole message, a value or an address, so a log of warnings could hold names, addresses and passwords. They tell the command, the field or the kind of packet | [`52466ef`](https://github.com/iperuranio/tsclientlib/commit/52466ef) |
+| A message about a client or a channel the library does not know is reported | It was read and then dropped with a warning alone. It is told as `UnreadMessage` now, with what was missing | [`c6ceebc`](https://github.com/iperuranio/tsclientlib/commit/c6ceebc) |
 
 The first one is proposed to Moepchi in [#1](https://github.com/Moepchi/tsclientlib/pull/1), still open; the others have not been proposed yet.
 
@@ -51,7 +55,7 @@ The `audio` feature, on by default, builds Opus. With CMake 4 or newer set `CMAK
 
 - A fix enters `main` as one commit, with a test wherever it can be tested without a server.
 - Changes from upstream come in after they have been tried in the client that uses this fork, so `main` can be a few commits behind.
-- Tests: `cargo test --workspace`. On 27 December 2026, on Debian with Rust 1.99.1, 128 out of 129 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
+- Tests: `cargo test --workspace`. On 29 December 2026, on Debian with Rust 1.99.1, 139 out of 140 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
 - Questions about the library itself belong to the original projects.
 
 ### License and credits
@@ -81,6 +85,10 @@ Non è una libreria nuova: nomi, API ed esempi sono quelli originali, descritti 
 | Un messaggio illeggibile viene segnalato | Veniva scartato con un avviso che ripeteva il valore sbagliato, e l'applicazione non vedeva nulla: una lista che non arrivava mai sembrava vuota. Un nuovo `StreamItem::UnreadMessage` porta il nome del comando e il campo, mai il contenuto | [`d446cfd`](https://github.com/iperuranio/tsclientlib/commit/d446cfd) |
 | Una lista lunga non chiude più la connessione | Un comando di più di 40 kB a frammenti, come una lista di qualche centinaio di ban, chiudeva la connessione. Ora si legge fino a 2 MiB, e uno più lungo viene scartato e segnalato come `StreamItem::UnreadMessage` | [`826fffe`](https://github.com/iperuranio/tsclientlib/commit/826fffe) |
 | Un trasferimento di file si può fermare sul server | `ftstop` vuole il numero che il server dà al trasferimento, e veniva scartato. Ora sta in `FileDownloadResult` e `FileUploadResult`, e un trasferimento rifiutato per un permesso mancante dice quale | [`71888e2`](https://github.com/iperuranio/tsclientlib/commit/71888e2) |
+| Un rifiuto con un codice sconosciuto dice cos'era | Il numero e le parole del server si perdevano, e ciò che veniva rifiutato non finiva mai: un trasferimento di file aspettava per sempre, una connessione arrivava al suo tempo massimo. Ora entrambi finiscono subito, e `StreamItem::UnknownError` porta il numero e le parole | [`72b1283`](https://github.com/iperuranio/tsclientlib/commit/72b1283) |
+| Il banner e lo spazio di una stanza restano aggiornati | Il banner veniva letto e non conservato, e una modifica dello spazio veniva scartata. Ora la stanza ha entrambi, e seguono ogni modifica | [`ca2f11f`](https://github.com/iperuranio/tsclientlib/commit/ca2f11f) |
+| Gli avvisi non contengono i messaggi | Alcuni ripetevano un messaggio intero, un valore o un indirizzo, quindi un registro di avvisi poteva contenere nomi, indirizzi e password. Ora dicono il comando, il campo o il tipo di pacchetto | [`52466ef`](https://github.com/iperuranio/tsclientlib/commit/52466ef) |
+| Un messaggio su un client o una stanza che la libreria non conosce viene segnalato | Veniva letto e poi scartato con il solo avviso. Ora arriva come `UnreadMessage`, con ciò che mancava | [`c6ceebc`](https://github.com/iperuranio/tsclientlib/commit/c6ceebc) |
 
 La prima è proposta a Moepchi nella [#1](https://github.com/Moepchi/tsclientlib/pull/1), ancora aperta; le altre non sono ancora state proposte.
 
@@ -107,7 +115,7 @@ La funzione `audio`, attiva di serie, costruisce Opus. Con CMake 4 o più recent
 
 - Una correzione entra in `main` come un solo commit, con un test ogni volta che si può provare senza un server.
 - Le novità dell'originale entrano dopo essere state provate nel client che usa questa copia: `main` può quindi essere indietro di qualche commit.
-- Test: `cargo test --workspace`. Il 27 dicembre 2026, su Debian con Rust 1.99.1, ne passano 128 su 129. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
+- Test: `cargo test --workspace`. Il 29 dicembre 2026, su Debian con Rust 1.99.1, ne passano 139 su 140. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
 - Le domande sulla libreria in sé vanno ai progetti originali.
 
 ### Licenza e autori
