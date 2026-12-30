@@ -29,6 +29,7 @@ It is not a new library: names, API and examples are the original ones, describe
 | The banner and the storage quota of a channel stay up to date | The banner was read and kept nowhere, and an edit of the quota was thrown away. The channel has both now, and they follow every edit | [`ca2f11f`](https://github.com/iperuranio/tsclientlib/commit/ca2f11f) |
 | Warnings hold no content of a message | Some repeated a whole message, a value or an address, so a log of warnings could hold names, addresses and passwords. They tell the command, the field or the kind of packet | [`52466ef`](https://github.com/iperuranio/tsclientlib/commit/52466ef) |
 | A message about a client or a channel the library does not know is reported | It was read and then dropped with a warning alone. It is told as `UnreadMessage` now, with what was missing | [`c6ceebc`](https://github.com/iperuranio/tsclientlib/commit/c6ceebc) |
+| A lost connection is made again at once | Every try waited ten seconds, the first included, and a name that did not resolve ended it all. A lost connection is tried again at once, then after 1 second and every 2, and every 10 after five minutes; it ends only on what the server answers. On a connection that is up, a packet the system has no way for is lost, not the end of it. Who had moved to another room is taken back to it | [`d3e3664`](https://github.com/iperuranio/tsclientlib/commit/d3e3664) |
 
 The first one is proposed to Moepchi in [#1](https://github.com/Moepchi/tsclientlib/pull/1), still open; the others have not been proposed yet.
 
@@ -55,7 +56,7 @@ The `audio` feature, on by default, builds Opus. With CMake 4 or newer set `CMAK
 
 - A fix enters `main` as one commit, with a test wherever it can be tested without a server.
 - Changes from upstream come in after they have been tried in the client that uses this fork, so `main` can be a few commits behind.
-- Tests: `cargo test --workspace`. On 29 December 2026, on Debian with Rust 1.99.1, 139 out of 140 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
+- Tests: `cargo test --workspace`. On 31 December 2026, on Debian with Rust 1.99.1, 149 out of 150 pass. The one that fails, `resolve_greenteaspeak_via_srv`, comes from upstream and asks a public server for an address that has since changed.
 - Questions about the library itself belong to the original projects.
 
 ### License and credits
@@ -89,6 +90,7 @@ Non è una libreria nuova: nomi, API ed esempi sono quelli originali, descritti 
 | Il banner e lo spazio di una stanza restano aggiornati | Il banner veniva letto e non conservato, e una modifica dello spazio veniva scartata. Ora la stanza ha entrambi, e seguono ogni modifica | [`ca2f11f`](https://github.com/iperuranio/tsclientlib/commit/ca2f11f) |
 | Gli avvisi non contengono i messaggi | Alcuni ripetevano un messaggio intero, un valore o un indirizzo, quindi un registro di avvisi poteva contenere nomi, indirizzi e password. Ora dicono il comando, il campo o il tipo di pacchetto | [`52466ef`](https://github.com/iperuranio/tsclientlib/commit/52466ef) |
 | Un messaggio su un client o una stanza che la libreria non conosce viene segnalato | Veniva letto e poi scartato con il solo avviso. Ora arriva come `UnreadMessage`, con ciò che mancava | [`c6ceebc`](https://github.com/iperuranio/tsclientlib/commit/c6ceebc) |
+| Una connessione caduta si riprende subito | Ogni tentativo aspettava dieci secondi, il primo compreso, e un nome che non si risolveva chiudeva tutto. Ora si riprova subito, poi dopo 1 secondo e ogni 2, e ogni 10 dopo cinque minuti; finisce solo per ciò che risponde il server. A connessione attiva, un pacchetto per cui il sistema non ha una strada è perso, e non la chiude. Chi si era spostato in un'altra stanza ci torna | [`d3e3664`](https://github.com/iperuranio/tsclientlib/commit/d3e3664) |
 
 La prima è proposta a Moepchi nella [#1](https://github.com/Moepchi/tsclientlib/pull/1), ancora aperta; le altre non sono ancora state proposte.
 
@@ -115,7 +117,7 @@ La funzione `audio`, attiva di serie, costruisce Opus. Con CMake 4 o più recent
 
 - Una correzione entra in `main` come un solo commit, con un test ogni volta che si può provare senza un server.
 - Le novità dell'originale entrano dopo essere state provate nel client che usa questa copia: `main` può quindi essere indietro di qualche commit.
-- Test: `cargo test --workspace`. Il 29 dicembre 2026, su Debian con Rust 1.99.1, ne passano 139 su 140. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
+- Test: `cargo test --workspace`. Il 31 dicembre 2026, su Debian con Rust 1.99.1, ne passano 149 su 150. Quello che non passa, `resolve_greenteaspeak_via_srv`, è dell'originale e chiede a un server pubblico un indirizzo che nel frattempo è cambiato.
 - Le domande sulla libreria in sé vanno ai progetti originali.
 
 ### Licenza e autori
