@@ -402,21 +402,22 @@ impl Connection {
 			&self.event_listeners,
 			cx,
 			packet,
+			self.resender.get_state() == ResenderState::Connected,
 		)
 	}
 
 	/// Remember to add the size of the sent packet to the stats in the resender.
 	pub fn static_poll_send_udp_packet(
 		udp_socket: &dyn Socket, address: SocketAddr, event_listeners: &[EventListener],
-		cx: &mut Context, packet: &OutUdpPacket,
+		cx: &mut Context, packet: &OutUdpPacket, up: bool,
 	) -> Poll<Result<()>> {
 		let data = packet.data().data();
 		let sent = match udp_socket.poll_send_to(cx, data, address) {
-			Poll::Ready(Err(e)) if no_buffer_space(&e) => {
-				// The system had no room for the datagram (Windows' WSAENOBUFS under a heavy
-				// upload, a screen share beside the voice): it is lost, as on the network, and the
-				// resender sends it again if it matters. Never the end of the connection.
-				tracing::debug!(%e, "UDP packet dropped, no buffer space");
+			Poll::Ready(Err(e)) if lost_on_the_way(&e, up) => {
+				// It is lost, as on the network, and the resender sends it again if it matters.
+				// Never the end of the connection: the server keeps it for some 20 seconds, and one
+				// made anew meanwhile is refused or gets another name.
+				tracing::debug!(%e, "UDP packet dropped by the system");
 				return Poll::Ready(Ok(()));
 			}
 			other => other.map_err(Error::Network)?,
@@ -501,20 +502,25 @@ impl Stream for Connection {
 	}
 }
 
-/// Whether a send failed only because the system's buffers were full (ENOBUFS, WSAENOBUFS): a
-/// datagram lost, not a broken socket.
-fn no_buffer_space(e: &io::Error) -> bool {
+/// Whether a failed send is a datagram lost and not the end of the connection: no room for it
+/// (Windows' WSAENOBUFS under a heavy upload, a screen share beside the voice), or, on a connection
+/// that is `up`, no way to the server (a cable out, a Wi-Fi off): the socket goes on working as the
+/// network is back. While one is being made, or left, nothing is worth waiting for: no way is said at
+/// once, and the next address is tried (an IPv6 one on a machine that has no IPv6).
+fn lost_on_the_way(e: &io::Error, up: bool) -> bool {
+	use io::ErrorKind::{HostUnreachable, NetworkDown, NetworkUnreachable};
 	#[cfg(windows)]
 	const ENOBUFS: i32 = 10055;
 	#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
 	const ENOBUFS: i32 = 55;
 	#[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "freebsd")))]
 	const ENOBUFS: i32 = 105;
-	e.raw_os_error() == Some(ENOBUFS)
+	up && matches!(e.kind(), HostUnreachable | NetworkDown | NetworkUnreachable)
+		|| e.raw_os_error() == Some(ENOBUFS)
 }
 
 #[cfg(test)]
-mod no_buffer_tests {
+mod lost_on_the_way_tests {
 	use super::*;
 
 	#[test]
@@ -525,8 +531,20 @@ mod no_buffer_tests {
 		let enobufs = 55;
 		#[cfg(target_os = "linux")]
 		let enobufs = 105;
-		assert!(no_buffer_space(&io::Error::from_raw_os_error(enobufs)));
-		assert!(!no_buffer_space(&io::Error::from(io::ErrorKind::ConnectionRefused)));
-		assert!(!no_buffer_space(&io::Error::from(io::ErrorKind::Other)));
+		assert!(lost_on_the_way(&io::Error::from_raw_os_error(enobufs), false));
+		#[cfg(windows)]
+		let no_way = [10050, 10051, 10065];
+		#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+		let no_way = [50, 51, 65];
+		#[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "freebsd")))]
+		let no_way = [100, 101, 113];
+		for code in no_way {
+			let error = io::Error::from_raw_os_error(code);
+			assert!(lost_on_the_way(&error, true), "{error}");
+			assert!(!lost_on_the_way(&error, false), "{error}");
+		}
+		assert!(!lost_on_the_way(&io::Error::from(io::ErrorKind::ConnectionRefused), true));
+		assert!(!lost_on_the_way(&io::Error::from(io::ErrorKind::NotConnected), true));
+		assert!(!lost_on_the_way(&io::Error::from(io::ErrorKind::Other), true));
 	}
 }

@@ -5,8 +5,8 @@ use ts_bookkeeping::ChannelId;
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
 use crate::{
-	untaken_message, unread_entry_refusal, unread_message, unread_refusals, Error, StreamItem,
-	TsError,
+	untaken_message, unread_entry_refusal, unread_message, unread_refusals, Connection,
+	ConnectionState, Error, Outage, StreamItem, TsError,
 };
 
 static TRACING: Lazy<()> = Lazy::new(|| tracing_subscriber::fmt().with_test_writer().init());
@@ -509,4 +509,38 @@ fn a_message_the_book_does_not_take_is_told_by_name() {
 			other => panic!("{other:?}"),
 		}
 	}
+}
+
+/// A connection whose try under way ends with this error. No address of it can be reached.
+fn failing(error: Error, again: bool) -> Connection {
+	let nowhere: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
+	let mut con = Connection::build(nowhere).identity(crate::Identity::create()).connect().unwrap();
+	con.outage = Some(Outage::lost(None, tokio::time::Instant::now(), nowhere));
+	con.state = ConnectionState::Connecting(Box::pin(async { Err(error) }), again);
+	con
+}
+
+async fn told_within(con: &mut Connection, secs: u64) -> Option<String> {
+	let mut events = con.events();
+	let next = futures::StreamExt::next(&mut events);
+	let next = tokio::time::timeout(std::time::Duration::from_secs(secs), next).await;
+	next.ok().map(|item| match item {
+		Some(Err(error)) => error.to_string(),
+		other => panic!("{other:?}"),
+	})
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_is_looked_for_until_the_server_answers() {
+	let unresolved = || {
+		let error = crate::resolver::Error::TsdnsAddressNotFound;
+		Error::ResolveAddress(Box::new(error))
+	};
+	// Tried for an hour, and nobody is told of it.
+	let mut lost = failing(unresolved(), true);
+	assert_eq!(told_within(&mut lost, 3600).await, None);
+	// What the server answers ends it, and so does a first connection that finds nobody.
+	let refused = Error::ConnectTs(TsError::ClientInvalidPassword);
+	assert!(told_within(&mut failing(refused, true), 3600).await.is_some());
+	assert!(told_within(&mut failing(unresolved(), false), 3600).await.is_some());
 }

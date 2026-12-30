@@ -42,6 +42,7 @@ use tsproto_packets::commands::{CommandItem, CommandParser};
 use tsproto_packets::packets::InAudioBuf;
 use tsproto_packets::packets::{Direction, Flags, InCommandBuf, OutCommand, OutPacket, PacketType};
 
+mod again;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod prelude;
@@ -64,6 +65,8 @@ pub use tsproto::Identity;
 pub use tsproto_types::errors::Error as TsError;
 
 use num_traits::FromPrimitive as _;
+
+use again::{Outage, Try};
 
 /// Wait this time for initserver, in seconds.
 const INITSERVER_TIMEOUT: u64 = 5;
@@ -293,7 +296,8 @@ pub enum Error {
 /// The reason for a temporary disconnect.
 #[derive(Clone, Copy, Debug)]
 pub enum TemporaryDisconnectReason {
-	/// Timed out because the server did not respond to packets in time.
+	/// Timed out because the server did not respond to packets in time, or the system had no way to
+	/// it any more.
 	Timeout(&'static str),
 	/// The server terminated our connection because it shut down.
 	///
@@ -471,6 +475,13 @@ pub struct Connection {
 	span: Span,
 	options: ConnectOptions,
 	stream_items: VecDeque<Result<StreamItem>>,
+	/// The last time the connection was lost, kept until one that is made again has held.
+	outage: Option<Outage>,
+}
+
+/// The room the server's state has the user in.
+fn own_room(book: &data::Connection) -> Option<ChannelId> {
+	book.clients.get(&book.own_client).map(|me| me.channel)
 }
 
 struct ConnectedConnection {
@@ -488,13 +499,15 @@ struct ConnectedConnection {
 	/// Afterwards we can directly return a `TcpStream` in the event stream.
 	filetransfers: Vec<future::BoxFuture<'static, StreamItem>>,
 	connection_time: time::OffsetDateTime,
+	/// When it was made, by a clock that nobody sets.
+	up: tokio::time::Instant,
 }
 
 enum ConnectionState {
 	/// The future that resolves to a connection and a boolean if we should reconnect on failure.
 	///
 	/// If the `bool` is `false`, the connection will abort on error. Otherwise it will try to
-	/// connect again on timeout.
+	/// connect again until the server refuses it ([`Outage::after`]).
 	Connecting(future::BoxFuture<'static, Result<(client::Client, data::Connection)>>, bool),
 	IdentityLevelIncreasing {
 		/// We get the improved identity here.
@@ -648,17 +661,24 @@ impl Connection {
 	/// The returned stream can be dropped and recreated if needed.
 	pub fn events(&mut self) -> impl Stream<Item = Result<StreamItem>> + '_ { EventStream(self) }
 
-	/// Connect to a server.
-	///
-	/// If `is_reconnect` is `true`, wait 10 seconds before sending the first packet. This is to not
-	/// spam unnecessary packets if the internet or server is down.
-	async fn connect(
-		options: ConnectOptions, is_reconnect: bool,
-	) -> Result<(client::Client, data::Connection)> {
-		if is_reconnect {
-			tokio::time::sleep(Duration::from_secs(10)).await;
+	/// The next try to make a lost connection again.
+	fn connect_again(
+		options: &ConnectOptions, next: Try, room: Option<ChannelId>,
+	) -> ConnectionState {
+		let mut options = options.clone();
+		if let Some(server) = next.server {
+			options.address = ServerAddress::SocketAddr(server);
 		}
+		again::back_into(&mut options, room);
+		let fut = async move {
+			tokio::time::sleep(next.after).await;
+			Self::connect(options).await
+		};
+		ConnectionState::Connecting(Box::pin(fut.in_current_span()), true)
+	}
 
+	/// Connect to a server.
+	async fn connect(options: ConnectOptions) -> Result<(client::Client, data::Connection)> {
 		let resolved = match &options.address {
 			ServerAddress::SocketAddr(a) => stream::once(future::ok(*a)).left_stream(),
 			ServerAddress::Other(s) => resolver::resolve(s.into()).right_stream(),
@@ -1466,20 +1486,11 @@ impl Connection {
 					Poll::Ready(Some(Ok(StreamItem::IdentityLevelIncreasing(level))))
 				}
 				Poll::Ready(Err(e)) => {
-					if *reconnect {
-						if let Error::ConnectFailed { errors, .. } = &e {
-							for e in errors {
-								if let Error::Connect(client::Error::TsProto(
-									tsproto::Error::Timeout(reason),
-								)) = e
-								{
-									debug!(timeout = reason, "Connect failed, reconnecting");
-									let fut =
-										Self::connect(self.options.clone(), true).in_current_span();
-									self.state = ConnectionState::Connecting(Box::pin(fut), true);
-									return self.poll_next(cx);
-								}
-							}
+					if let Some(outage) = self.outage.as_mut().filter(|_| *reconnect) {
+						if let Some(next) = outage.after(&e) {
+							debug!(error = %e, "Connect failed, reconnecting");
+							self.state = Self::connect_again(&self.options, next, outage.room());
+							return self.poll_next(cx);
 						}
 					}
 					Poll::Ready(Some(Err(e)))
@@ -1493,6 +1504,7 @@ impl Connection {
 						subscribed: false,
 						filetransfers: Default::default(),
 						connection_time: OffsetDateTime::now_utc(),
+						up: tokio::time::Instant::now(),
 					};
 					if Self::intern_can_send_audio(&book, &self.options) {
 						self.stream_items
@@ -1520,7 +1532,7 @@ impl Connection {
 				}
 				Poll::Ready(Ok(identity)) => {
 					self.options.identity = Some(identity);
-					let fut = Self::connect(self.options.clone(), false);
+					let fut = Self::connect(self.options.clone());
 					self.state =
 						ConnectionState::Connecting(Box::pin(fut.in_current_span()), false);
 					Poll::Ready(Some(Ok(StreamItem::IdentityLevelIncreased)))
@@ -1539,12 +1551,13 @@ impl Connection {
 							break Poll::Ready(None);
 						}
 
-						if let client::Error::TsProto(tsproto::Error::Timeout(reason)) = e {
-							// Reconnect on timeout
+						if let Some(reason) = again::lost(&e) {
 							warn!(timeout = reason, "Connection failed, reconnecting");
-							let fut = Self::connect(self.options.clone(), true);
-							self.state =
-								ConnectionState::Connecting(Box::pin(fut.in_current_span()), true);
+							let lost = Outage::lost(self.outage.take(), con.up, con.client.address)
+								.from(own_room(book));
+							let outage = self.outage.insert(lost);
+							let next = outage.next();
+							self.state = Self::connect_again(&self.options, next, outage.room());
 							return Poll::Ready(Some(Ok(StreamItem::DisconnectedTemporarily(
 								TemporaryDisconnectReason::Timeout(reason),
 							))));
@@ -1597,11 +1610,13 @@ impl Connection {
 								cmd,
 							) {
 								warn!("Server shut down, reconnecting");
-								let fut = Self::connect(self.options.clone(), true);
-								self.state = ConnectionState::Connecting(
-									Box::pin(fut.in_current_span()),
-									true,
-								);
+								let lost =
+									Outage::lost(self.outage.take(), con.up, con.client.address)
+										.from(own_room(book));
+								let outage = self.outage.insert(lost);
+								let next = outage.next();
+								self.state =
+									Self::connect_again(&self.options, next, outage.room());
 								if prev_can_send {
 									self.stream_items.push_back(Ok(StreamItem::AudioChange(
 										AudioEvent::CanSendAudio(false),
@@ -2240,13 +2255,14 @@ impl ConnectOptions {
 		}));
 
 		// Try all addresses
-		let fut = Connection::connect(self.clone(), false);
+		let fut = Connection::connect(self.clone());
 
 		Ok(Connection {
 			state: ConnectionState::Connecting(Box::pin(fut.in_current_span()), false),
 			span: span.exit(),
 			options: self,
 			stream_items,
+			outage: None,
 		})
 	}
 
