@@ -673,6 +673,8 @@ impl Resender {
 		// Send a packet at least every second
 		let max_send_rto = Duration::from_secs(1);
 
+		let up = con.resender.get_state() == ResenderState::Connected;
+
 		// Check if there are packets to send.
 		loop {
 			let now = Instant::now();
@@ -730,6 +732,7 @@ impl Resender {
 				&con.event_listeners,
 				cx,
 				&full_rec.packet,
+				up,
 			) {
 				Poll::Pending => break,
 				Poll::Ready(r) => {

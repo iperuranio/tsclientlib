@@ -1154,6 +1154,29 @@ mod tests {
 		Ok(())
 	}
 
+	struct NoWay;
+
+	impl Socket for NoWay {
+		fn poll_recv_from(&self, _: &mut Context, _: &mut ReadBuf) -> Poll<io::Result<SocketAddr>> {
+			Poll::Pending
+		}
+		fn poll_send_to(&self, _: &mut Context, _: &[u8], _: SocketAddr) -> Poll<io::Result<usize>> {
+			Poll::Ready(Err(io::ErrorKind::NetworkUnreachable.into()))
+		}
+		fn local_addr(&self) -> io::Result<SocketAddr> { Ok(([0, 0, 0, 0], 0).into()) }
+	}
+
+	/// An address the system has no way to is passed over at once, for the next one to be tried.
+	#[tokio::test]
+	async fn no_way_to_the_server_ends_a_connection_being_made_at_once() {
+		let server = ([127, 0, 0, 1], 9987).into();
+		let mut client =
+			Client::new(server, Box::new(NoWay), EccKeyPrivP256::create());
+		let told = time::timeout(Duration::from_secs(1), client.connect()).await;
+		let told = told.expect("told at once");
+		assert!(matches!(told, Err(super::Error::TsProto(crate::Error::Network(_)))), "{told:?}");
+	}
+
 	#[tokio::test]
 	async fn timeout() -> Result<()> {
 		let mut state = TestConnection::new()?;
